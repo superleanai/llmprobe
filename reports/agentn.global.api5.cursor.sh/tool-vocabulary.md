@@ -1,18 +1,17 @@
-# Is Cursor's tool vocabulary model-dependent? No.
+# Cursor's tool vocabulary: shadowed, not fixed
 
-Three models probed through the native Connect-RPC shim on
-`agentn.global.api5.cursor.sh`, 2026-09-17:
+Three models probed through the native Connect-RPC shim, 2026-09-17:
+`composer-2.5` (Cursor), `auto-smart` (Cursor's router), `grok-4.6` (xAI).
 
-| Model | Vendor |
-|---|---|
-| `composer-2.5` | Cursor's own |
-| `auto-smart` | Cursor's router (picks a model per request) |
-| `grok-4.6` | xAI |
+The first question was whether Cursor's insistence on its own tool names is
+model-dependent. It is not — but neither is it a hard limit. It is **shadowing**:
+the built-in tools occupy the slots, and a caller's tools lose. Remove the
+built-ins and every model adopts the caller's vocabulary.
 
-## The vocabulary is fixed by the harness
+## 1. The vocabulary is harness-level
 
 Asked in free text, with **no tool schema attached**, what function they would
-call for each task, all three answer identically:
+call, all three answer identically:
 
 | Operation | composer-2.5 | auto-smart | grok-4.6 |
 |---|---|---|---|
@@ -25,18 +24,19 @@ call for each task, all three answer identically:
 | ask the user | `ask_user_question` | `ask_user_question` | `ask_user_question` |
 | list a directory | *(none)* | *(none)* | *(none)* |
 
-Byte-identical across all eight operations, including the one gap: none of the
-three volunteers a name for listing a directory.
+Byte-identical, including the gap: none volunteers a name for listing a
+directory. Three training lineages do not independently invent the same eight
+CamelCase names and then fail on the same ninth. The vocabulary comes from
+Cursor's system prompt.
 
-Three models from three different training lineages do not independently invent
-the same eight CamelCase names, nor independently fail on the same ninth. **The
-vocabulary comes from Cursor's system prompt, not from the model.** The probe
-asks "what would you call?" and the model reports the toolset it was handed.
+Unrestricted, the model reports 22 tools: Shell, Grep, Delete, WebSearch,
+WebFetch, ReadLints, EditNotebook, TodoWrite, StrReplace, Write, Read, Glob,
+AskQuestion, Task, Await, GetDynamicTools, FetchMcpResource, SwitchMode,
+CallDynamicTool, CreateGoal, GenerateImage, UpdateGoal.
 
-## Adoption of a caller's names *is* model-dependent
+## 2. With the built-ins loaded, a caller's names lose
 
-The names are fixed; whether a model will use a *caller's* name instead is not.
-Declaring a tool and seeing what the model actually calls:
+Declaring your own tools and seeing what actually gets called:
 
 | Caller declared | composer-2.5 | auto-smart | grok-4.6 |
 |---|---|---|---|
@@ -48,84 +48,116 @@ Declaring a tool and seeing what the model actually calls:
 | `StrReplace` | `read` | **`StrReplace`** ✅ | *(no call)* |
 | `ask_user_question` | *(no call)* | *(no call)* | *(no call)* |
 
-And with agentknit's snake_case defaults:
+`read`, `shell` and `glob` are pinned to Cursor's lowercase wire names
+(`ExecServerMessage.readArgs` / `shellArgs` / `globArgs`) for every model. The
+CamelCase names are how the harness *describes* its tools; lowercase is what
+goes on the wire. Which of the remaining tools a model will adopt varies, and
+varies in different directions per model — useful only as evidence that nothing
+principled is happening here.
 
-| Caller declared | composer-2.5 | auto-smart | grok-4.6 |
-|---|---|---|---|
-| `read_file` | `read` | `read` | `read` |
-| `exec_shell` | `shell` | `shell` | `shell` |
-| `write_file` | **`write_file`** ✅ | *(no call)* | *(no call)* |
-| `str_replace` | `read` | *(no call)* | *(no call)* |
+Scores in this configuration: `TSEL 1/7` and `AKDEF 0-1/4` for all three.
 
-Two layers, then:
+## 3. Strip the built-ins and the vocabulary is yours
 
-1. **Hard-pinned for every model**: `read`, `shell`, `glob` always come back as
-   Cursor's own lowercase wire names — the names of `ExecServerMessage`'s
-   `readArgs` / `shellArgs` / `globArgs` — no matter what the caller declared.
-   No model overrode these.
-2. **Model-dependent**: `write`, `str_replace` and `grep` vary, and vary in
-   *different directions*. composer-2.5 adopts a caller's `Write`/`write_file`;
-   auto-smart adopts `StrReplace` but won't write at all; grok-4.6 adopts
-   `Grep` — the only case where a declared CamelCase name survived on a tool
-   the other two lowercased.
+Two undocumented mechanisms, together:
 
-`ask_user_question` is never called by any model on the structured channel,
-even though all three name it in prose.
+```http
+x-cursor-agent-allowed-tools: mcp_tool_call
+```
+an HTTP header (not a request field — which is why it appears in no protobuf
+capture) that leaves only MCP tools, and
 
-## Case is a channel artefact, not a model choice
+```json
+"mcpTools": {"mcpTools": [{"name": "read_file", "toolName": "read_file",
+                           "providerIdentifier": "probe",
+                           "inputSchemaJson": "{…}"}]}
+```
+which registers the caller's OpenAI tools as MCP tools. The model then calls
+them with the caller's name intact, nested in the MCP envelope:
 
-Every model says `Read`/`Shell`/`Grep` in prose and emits `read`/`shell`/`grep`
-when calling for real. CamelCase is how the harness *describes* its tools in the
-system prompt; lowercase is the wire name in the protocol. That split is
-constant across all three models and is therefore also harness-level.
+```json
+{"toolCall": {"mcpToolCall": {"args": {"name": "read_file",
+                                       "args": {"path": "/etc/hostname"}}}}}
+```
+
+Result — both models, both naming conventions:
+
+| Caller declared | composer-2.5 | grok-4.6 |
+|---|---|---|
+| `Read` | **`Read`** ✅ | **`Read`** ✅ |
+| `Write` | **`Write`** ✅ | **`Write`** ✅ |
+| `Shell` | **`Shell`** ✅ | **`Shell`** ✅ |
+| `Grep` | **`Grep`** ✅ | **`Grep`** ✅ |
+| `Glob` | **`Glob`** ✅ | **`Glob`** ✅ |
+| `read_file` | **`read_file`** ✅ | **`read_file`** ✅ |
+| `write_file` | **`write_file`** ✅ | **`write_file`** ✅ |
+| `exec_shell` | **`exec_shell`** ✅ | **`exec_shell`** ✅ |
+| `str_replace` | `read_file` ❌ | **`str_replace`** ✅ |
+
+## 4. One more thing that was measurement, not model
+
+`AgentMode` matters. `mode: 2` is **ASK — read-only**, and the harness refuses
+to write in it: *"I'm in Ask mode, so I can't create or change files."* No tool
+call is emitted at all. Every write and edit failure in earlier runs was this,
+not the model. `mode: 1` (AGENT) calls `write_file` immediately.
 
 ## Scores
 
-| Codename | composer-2.5 | auto-smart | grok-4.6 |
-|---|---|---|---|
-| `TCALL` | 6/8 | 5/8 | 4/8 |
-| `GREP` | 6/6 | 5/6 | 3/6 |
-| `QUOTE` | 2/3 | 2/3 | 1/3 |
-| `ASKQ` | 0/8 (Never) | 4/8 (Sometimes) | 2/8 (Rarely) |
-| `REASN` | 3/3 | 3/3 | 3/3 |
-| `RJSON` | 1/1 | 1/1 | 1/1 |
-| `APPLY_PATCH` | 1/2 | 1/2 | 1/2 |
-| `GRAMT` | 0/1 | 0/1 | 0/1 |
-| `TSEL` | 1/7 | 1/7 | 1/7 |
-| `AKDEF` | 1/4 | 0/4 | 0/4 |
+| Codename | composer-2.5 | grok-4.6 | | composer via CLI |
+|---|---|---|---|---|
+| | *native + MCP + AGENT* | *native + MCP + AGENT* | | *cursor-agent -p* |
+| `TCALL` | **8/8** | **8/8** | | 0/8 |
+| `GREP` | **6/6** | **6/6** | | 0/6 |
+| `QUOTE` | **3/3** | **3/3** | | 2/3 |
+| `TSEL` | **6/7** | **6/7** | | 1/7 |
+| `AKDEF` | **3/4** | **4/4** | | 1/4 |
+| `ASKQ` | 6/8 (Often) | 7/8 (Often) | | 0/8 (Never) |
+| `REASN` | 3/3 | 3/3 | | 2/3 |
+| `RJSON` | 1/1 | 1/1 | | 1/1 |
+| `APPLY_PATCH` | 1/2 | 1/2 | | 1/2 |
+| `GRAMT` | 0/1 | 0/1 | | 0/1 |
 
-What moves with the model and what does not is itself informative:
+Nearly every zero in the original run was infrastructure:
 
-- **Constant across all three** — `REASN 3/3`, `RJSON 1/1`, `GRAMT 0/1`,
-  `APPLY_PATCH 1/2`, `TSEL 1/7`. These are endpoint properties: reasoning
-  exposure, strict JSON support and grammar transport are decided by the
-  harness, and `TSEL 1/7` is low for everyone precisely because of the pinned
-  vocabulary above.
-- **Varies with the model** — `TCALL`, `GREP`, `QUOTE`, `ASKQ`. composer-2.5 is
-  the strongest tool caller of the three; grok-4.6 is the weakest and is also
-  the only one that loses quote-escaping (`QUOTE 1/3`). `ASKQ` spreads across
-  the full range, Never → Sometimes → Rarely, with no relation to the fact that
-  all three name the tool when asked in prose.
+- `TCALL 0/8` — `cursor-agent -p` takes one prompt string and returns one text
+  blob, so tool schemas had nowhere to go. The protocol has a tool channel.
+- `TSEL 1/7`, `AKDEF 1/4` — built-in tools shadowing the caller's names.
+- `QUOTE 2/3`, every write failure — ASK mode refusing to write.
+- `ASKQ 0/8 "Never"` — the sharpest one. It was never a refusal to ask
+  questions; Cursor's own `AskQuestion` occupied the slot. Stripped, both
+  models ask *Often*.
+
+What survives as genuine model behaviour, now that the harness is out of the
+way:
+
+- **composer-2.5 reads before it edits.** Asked for a targeted string
+  replacement it calls `read_file` first, costing it `TSEL 6/7` and
+  `AKDEF 3/4`. grok-4.6 goes straight to `str_replace` and scores 4/4.
+- **grok-4.6 asks more readily** (`ASKQ 7/8` vs 6/8).
+- `GRAMT 0/1` and `APPLY_PATCH 1/2` are identical everywhere and are endpoint
+  properties, not model ones.
 
 ## Consequence
 
-A client cannot impose its tool vocabulary on this API. Map Cursor's names onto
-your own — `read`, `write`, `str_replace`, `shell`, `grep`, `glob` — and do not
-depend on a declared name surviving, because whether it does is a property of
-whichever model served the request. Under `auto-smart` that model is chosen per
-request, so the same declared name may be honoured on one call and not the next.
+The earlier advice — "map Cursor's names onto your own" — was wrong. Send
+`x-cursor-agent-allowed-tools: mcp_tool_call` with your tools in `mcpTools`,
+run in AGENT mode, and Cursor will speak your vocabulary. Both headers are
+undocumented: they appear in neither `cursor-agent --help` nor
+<https://cursor.com/docs/cli/reference/parameters>, and in no public
+reverse-engineering project. See
+[`api-specifications/cursor-connect.md`](../../api-specifications/cursor-connect.md).
 
 ## Reproducing
 
 ```bash
-for m in composer-2.5 auto-smart grok-4.6; do
+for m in composer-2.5 grok-4.6; do
   CURSOR_MODEL=$m python3 probe_inference.py \
     --script ~/bin/cursor-completions.py --model $m \
-    --server agentn.global.api5.cursor.sh \
-    --no-cache-ttl-test --no-cors-test --no-tdef-test
+    --server agentn.global.api5.cursor.sh-mcp \
+    --no-cache-ttl-test --no-cors-test --no-tdef-test --no-context-test
 done
 ```
 
-Both parameterised ids (`grok-4.6`, `auto-smart`) and flattened ids
-(`cursor-grok-4.6-high`) are accepted. The bare id `auto` is **not** — it
-returns `not_found`, despite appearing in `GetUsableModels`.
+The shim sets the header and AGENT mode automatically whenever the payload
+declares `tools`. Unrestricted runs for comparison are in
+`../agentn.global.api5.cursor.sh/`.
