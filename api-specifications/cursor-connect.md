@@ -336,13 +336,47 @@ names the model reports: `read_tool_call`, `grep_tool_call`, `shell_tool_call`,
 `write_tool_call` (writing is `edit_tool_call`), and passing an invalid name is
 useful: the CLI errors and prints the full list of valid ones.
 
-**Unresolved:** the filter does not appear anywhere in the captured wire
-traffic. With `--allowed-tools read_tool_call` set, the `AgentRunRequest` is
-byte-for-byte the same shape as without it, `RequestContext.tools` is empty in
-both, and the string `read_tool_call` appears in no frame in either direction.
-So the effect is reproducible through the CLI but cannot yet be reproduced by a
-direct client. Treat tool restriction as a CLI-only capability until that is
-explained.
+**It is an HTTP header, not a request field** — which is why it appears
+nowhere in a protobuf capture:
+
+```http
+x-cursor-agent-allowed-tools: read_tool_call,grep_tool_call
+x-cursor-agent-exclude-tools: shell_tool_call
+```
+
+Those are the only two `x-cursor-agent-*` headers in the bundle. Any client can
+send them; the capability is not CLI-only.
+
+### Giving the model *your* tool vocabulary
+
+Combining the header with `AgentRunRequest.mcpTools` gets a caller's own tools
+onto this protocol — the one thing the built-in toolset cannot do, since its
+names are fixed server-side:
+
+```json
+{"runRequest": {
+  "mcpTools": {"mcpTools": [{
+      "name": "read_file", "toolName": "read_file",
+      "providerIdentifier": "probe",
+      "description": "Read a file from disk",
+      "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}"
+  }]}, ...}}
+```
+
+with `x-cursor-agent-allowed-tools: mcp_tool_call`, which strips every built-in.
+The model then reports exactly one tool, and calls it as:
+
+```json
+{"toolCall": {"mcpToolCall": {"args": {
+    "name": "read_file", "args": {"path": "/etc/hostname"}}}}}
+```
+
+The caller's name and arguments survive, nested one level inside the generic
+MCP envelope. Note `mcpTools` is a *message* wrapping the list
+(`{"mcpTools": {"mcpTools": [...]}}`); passing a bare array is rejected with
+`cannot decode message agent.v1.McpTools from JSON: array`. Without the header
+the injected tool is merely appended to the 22 built-ins, surfaced as
+`mcp_<providerIdentifier>_<toolName>`.
 
 **A genuinely tool-free surface exists**, if you can live with the model:
 `aiserver.v1.AiService/GetSimplePrompt` is unary, takes
