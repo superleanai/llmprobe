@@ -284,6 +284,75 @@ deadlock here: the call hangs with no response headers at all.
 `deadline_exceeded — "Timeout waiting for next item."`: it is still waiting for
 client input that a one-shot request cannot supply.
 
+### Turning the harness off: what works and what is a decoy
+
+The harness's tools and system prompt look configurable from the schema. Most
+of those knobs are decoys; the ones that work are hidden CLI flags.
+
+**On the wire — both silently ignored.** `AgentRunRequest` carries
+`systemPromptSpec {replace | append}` and `customSystemPrompt`:
+
+- `systemPromptSpec.replace` / `.append` are accepted and have **no effect at
+  all**. A replacement reading *"You must begin every reply with ZORBLE"*
+  changes nothing; the model still answers normally and still lists the full
+  toolset. Silently swallowed, the worst kind of field.
+- `customSystemPrompt` is *rejected*, and the rejection is the interesting
+  part: `invalid_argument: unknown option '--system-prompt'`. The server
+  translates these fields into a CLI invocation on its side.
+
+`AgentMode` does not help either: `AGENT`, `ASK`, `PLAN` and `CUSTOM` all get
+the same core toolset (`PLAN` adds `CreatePlan`, `AGENT`/`PLAN` add
+`SwitchMode`). `DEBUG` fails with *"The debug configuration was not set up
+properly"*.
+
+**In the CLI — hidden flags that do work.** `cursor-agent --help` lists none of
+these; they are in the bundle with `hideHelp`:
+
+| Flag | Effect |
+|---|---|
+| `--allowed-tools <tool>` | Allow **only** these tools this session |
+| `--exclude-tools <tool>` | Exclude these tools this session |
+| `--system-prompt <file>` | Replace the system prompt — *"Anysphere/OpenAI team only"* |
+| `--exclude-workspace-context` | Strip rules, skills, transcripts and notes |
+| `--harness <harness>` | Internal harness override |
+| `--authless`, `--local-agent-api-key`, `--enable-bedrock` | Run `agent-cli-local` against your own Anthropic/Bedrock key, no Cursor backend |
+| `--disable-indexing`, `--disable-codebase-ref` | Stop codebase sync / semantic-search index |
+| `--single-turn`, `--show-thinking`, `--debug` | Finish after one turn; expose thinking; local log server |
+
+`--allowed-tools` is the real lever and it works:
+
+```
+--allowed-tools read_tool_call              -> model reports: Read
+--allowed-tools read_tool_call,grep_tool_call -> model reports: Grep, Read
+(no flag)                                   -> Shell, Grep, Delete, WebSearch,
+   WebFetch, ReadLints, EditNotebook, TodoWrite, StrReplace, Write, Read, Glob,
+   AskQuestion, Task, Await, GetDynamicTools, FetchMcpResource, SwitchMode,
+   CallDynamicTool, CreateGoal, GenerateImage, UpdateGoal
+```
+
+The values are the **proto `ToolCall` oneof field names**, not the display
+names the model reports: `read_tool_call`, `grep_tool_call`, `shell_tool_call`,
+`edit_tool_call`, `glob_tool_call`, `delete_tool_call`, … There is no
+`write_tool_call` (writing is `edit_tool_call`), and passing an invalid name is
+useful: the CLI errors and prints the full list of valid ones.
+
+**Unresolved:** the filter does not appear anywhere in the captured wire
+traffic. With `--allowed-tools read_tool_call` set, the `AgentRunRequest` is
+byte-for-byte the same shape as without it, `RequestContext.tools` is empty in
+both, and the string `read_tool_call` appears in no frame in either direction.
+So the effect is reproducible through the CLI but cannot yet be reproduced by a
+direct client. Treat tool restriction as a CLI-only capability until that is
+explained.
+
+**A genuinely tool-free surface exists**, if you can live with the model:
+`aiserver.v1.AiService/GetSimplePrompt` is unary, takes
+`{query, answerPlaceholder}`, returns `{result}`, and answers "NONE" when asked
+what tools it has. It ignores any model field, identifies itself as GPT-3-era,
+and truncates the first few characters of its own output, so it is a legacy
+utility endpoint rather than a way to reach a current model bare.
+`GetPassthroughPrompt` — which takes `{query, model_name}` and would be exactly
+the right shape — is `501 unimplemented`.
+
 ### It is an agent harness, not a completion endpoint
 
 Even a three-word prompt costs ~7k cached input tokens, because the request
