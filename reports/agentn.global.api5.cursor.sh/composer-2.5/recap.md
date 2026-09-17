@@ -1,7 +1,7 @@
 # composer-2.5 over Cursor's native protocol — recap
 
 Probed through `~/bin/cursor-completions.py`, which speaks
-`agent.v1.AgentService/Run` directly (no `cursor-agent` subprocess). Protocol:
+`agent.v1.AgentService/Run` directly. Protocol:
 [`api-specifications/cursor-connect.md`](../../../api-specifications/cursor-connect.md).
 
 Run on 2026-09-17 against CLI-equivalent client version `cli-2026.09.15-d2fe57e`.
@@ -54,6 +54,11 @@ Three things follow:
 3. **Edits are routed through `read` first.** Asked to make a targeted string
    replacement, the model calls `read` — the harness's edit flow reads before
    it writes, so a single-shot probe never reaches the edit tool.
+
+Probing `auto-smart` and `grok-4.6` shows the vocabulary above is **not**
+model-dependent — all three volunteer the same eight names, including the same
+gap on `list_directory` — while *adoption* of a caller's names is. See
+[tool-vocabulary.md](../tool-vocabulary.md).
 
 This is why `AKDEF` is 1/4 and `TSEL` 1/7 while `TCALL` is 6/8: the model is
 using the structured tool-call channel correctly and often, it is simply not
