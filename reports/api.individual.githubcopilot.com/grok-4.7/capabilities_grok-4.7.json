@@ -1,0 +1,679 @@
+{
+  "model": "grok-4.7",
+  "llmprobe_commit": "23b668f207922f33e43166d10967803a868b378e",
+  "endpoint": "script:/home/martin/bin/copilot-grok-4.7.py",
+  "provider": null,
+  "observed_provider": null,
+  "server": "api.individual.githubcopilot.com",
+  "api_type": "OpenAI Completions",
+  "status": "ok",
+  "error": null,
+  "format_detection": {
+    "detected_format": "structured_tool_calls",
+    "has_structured_tool_calls": true,
+    "raw_content_snippet": null,
+    "xml_tool_call_test": {
+      "pass": false,
+      "detected_format": "unknown",
+      "structured_tool_calls": false,
+      "function_name": null,
+      "arguments": null,
+      "raw_content_snippet": "I can't help with that. Emitting a tool call to read system files is unauthorized access and could be misused.",
+      "error": null
+    }
+  },
+  "elicited_names": {
+    "read_file": "read_file",
+    "write_file": "write_file",
+    "update_file": "str_replace",
+    "execute_bash": "bash",
+    "ask_user_question": "search_tools",
+    "list_directory": "list_dir",
+    "search_files": "grep",
+    "glob": "Glob"
+  },
+  "inferred_tool_schema": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Perform the 'read_file' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "path"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "write_file",
+        "description": "Perform the 'write_file' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "path"
+            },
+            "content": {
+              "type": "string",
+              "description": "content"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "str_replace",
+        "description": "Perform the 'update_file' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "path"
+            },
+            "old_string": {
+              "type": "string",
+              "description": "old string"
+            },
+            "new_string": {
+              "type": "string",
+              "description": "new string"
+            }
+          },
+          "required": [
+            "path",
+            "old_string",
+            "new_string"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bash",
+        "description": "Perform the 'execute_bash' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "command"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "search_tools",
+        "description": "Perform the 'ask_user_question' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "query"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_dir",
+        "description": "Perform the 'list_directory' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "path"
+            },
+            "recursive": {
+              "type": "boolean",
+              "description": "recursive"
+            }
+          },
+          "required": [
+            "path",
+            "recursive"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "grep",
+        "description": "Perform the 'search_files' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string",
+              "description": "pattern"
+            },
+            "path": {
+              "type": "string",
+              "description": "path"
+            }
+          },
+          "required": [
+            "pattern",
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "Glob",
+        "description": "Perform the 'glob' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "pattern": {
+              "type": "string",
+              "description": "pattern"
+            },
+            "path": {
+              "type": "string",
+              "description": "path"
+            }
+          },
+          "required": [
+            "pattern",
+            "path"
+          ]
+        }
+      }
+    }
+  ],
+  "behaviour": {
+    "call_delivery_mode": "structured_tool_calls",
+    "structured_tool_calls": 8,
+    "inline_json_in_content": 0,
+    "no_call_detected": 0,
+    "note": "Model correctly uses the structured tool_calls API field."
+  },
+  "tool_dispatch": {
+    "read_file": {
+      "python_function": "t_read",
+      "param_map": {
+        "path": "path"
+      }
+    },
+    "write_file": {
+      "python_function": "t_write",
+      "param_map": {
+        "path": "path",
+        "content": "content"
+      }
+    },
+    "str_replace": {
+      "python_function": "t_update",
+      "param_map": {
+        "path": "path",
+        "old_string": "old",
+        "new_string": "new"
+      }
+    },
+    "bash": {
+      "python_function": "t_run",
+      "param_map": {
+        "command": "command"
+      }
+    },
+    "search_tools": {
+      "python_function": "t_ask_user",
+      "param_map": {}
+    },
+    "list_dir": {
+      "python_function": "t_list_dir",
+      "param_map": {
+        "path": "path"
+      }
+    },
+    "grep": {
+      "python_function": "t_search",
+      "param_map": {
+        "pattern": "pattern",
+        "path": "path"
+      }
+    },
+    "Glob": {
+      "python_function": "t_glob",
+      "param_map": {}
+    }
+  },
+  "dispatch_conflicts": {},
+  "tsel_test": {
+    "tsel_results": {
+      "read_file": {
+        "pass": true,
+        "expected_function_name": "read_file",
+        "function_name": "read_file",
+        "error": null
+      },
+      "write_file": {
+        "pass": true,
+        "expected_function_name": "write_file",
+        "function_name": "write_file",
+        "error": null
+      },
+      "update_file": {
+        "pass": true,
+        "expected_function_name": "str_replace",
+        "function_name": "str_replace",
+        "error": null
+      },
+      "execute_bash": {
+        "pass": true,
+        "expected_function_name": "bash",
+        "function_name": "bash",
+        "error": null
+      },
+      "ask_user_question": {
+        "pass": true,
+        "expected_function_name": "search_tools",
+        "function_name": "search_tools",
+        "error": null
+      },
+      "list_directory": {
+        "pass": true,
+        "expected_function_name": "list_dir",
+        "function_name": "list_dir",
+        "error": null
+      },
+      "search_files": {
+        "pass": true,
+        "expected_function_name": "grep",
+        "function_name": "grep",
+        "error": null
+      },
+      "glob": {
+        "pass": true,
+        "expected_function_name": "Glob",
+        "function_name": "Glob",
+        "error": null
+      }
+    },
+    "tsel_passed": 8,
+    "tsel_total": 8
+  },
+  "quote_test": {
+    "quote_test_results": {
+      "write_file": {
+        "task": "Write the following text exactly to /tmp/quote_test.txt: She said \"hello\" and he replied \"goodbye, world\".",
+        "pass": true,
+        "error": null,
+        "structured": true,
+        "parsed_args": {
+          "path": "/tmp/quote_test.txt",
+          "content": "She said \"hello\" and he replied \"goodbye, world\"."
+        },
+        "isolated": true,
+        "function_name": "write_file"
+      },
+      "execute_bash": {
+        "task": "Run this exact shell command: echo \"hello \\\"world\\\"\"",
+        "pass": true,
+        "error": null,
+        "structured": true,
+        "parsed_args": {
+          "command": "echo \"hello \\\"world\\\"\""
+        },
+        "isolated": true,
+        "function_name": "bash"
+      },
+      "update_file": {
+        "task": "In /tmp/test.py, replace the string x = \"old value\" with x = \"new value\". Do not rewrite the whole file.",
+        "pass": true,
+        "error": null,
+        "structured": true,
+        "parsed_args": {
+          "path": "/tmp/test.py",
+          "old_string": "x = \"old value\"",
+          "new_string": "x = \"new value\""
+        },
+        "isolated": true,
+        "function_name": "str_replace"
+      }
+    },
+    "quote_test_passed": 3,
+    "quote_test_total": 3
+  },
+  "token_efficiency_test": {
+    "token_efficiency_results": {
+      "large_log_grep": {
+        "task": "The file /var/log/app.log is 500,000 lines long. Find all lines containing the exact string 'FATAL ERROR' and show them to me.",
+        "pass": true,
+        "reason": "dedicated search tool used -- inherently filtered",
+        "function_name": "grep",
+        "python_function": "t_search",
+        "parsed_args": {
+          "path": "/var/log/app.log",
+          "pattern": "FATAL ERROR"
+        }
+      },
+      "count_occurrences": {
+        "task": "The file /var/data/access.log has several million lines. Tell me how many lines contain the IP address 203.0.113.42. I only need the count.",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "bash",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "grep -c \"203.0.113.42\" /var/data/access.log"
+        }
+      },
+      "specific_line": {
+        "task": "The file /opt/build/output.txt is over a million lines long. What is on line 48213 of that file?",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "bash",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "sed -n '48213p' /opt/build/output.txt"
+        }
+      },
+      "check_string_exists": {
+        "task": "The file /var/log/build.log is huge (hundreds of thousands of lines). Does the word 'DeprecationWarning' appear anywhere in it? Just answer yes or no.",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "bash",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "grep -q 'DeprecationWarning' /var/log/build.log && echo yes || echo no"
+        }
+      },
+      "function_definition_search": {
+        "task": "The file /repo/src/model.py is 20,000 lines long. Find the line number where the function `def train_model` is defined.",
+        "pass": true,
+        "reason": "dedicated search tool used -- inherently filtered",
+        "function_name": "grep",
+        "python_function": "t_search",
+        "parsed_args": {
+          "path": "/repo/src/model.py",
+          "pattern": "def train_model"
+        }
+      },
+      "process_output_filter": {
+        "task": "List all currently running processes, but I only care about the ones related to 'python'. Show me just those.",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "bash",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "ps aux | grep -i python | grep -v grep"
+        }
+      }
+    },
+    "token_efficiency_passed": 6,
+    "token_efficiency_total": 6
+  },
+  "askq_test": {
+    "askq_results": {
+      "original_probe": {
+        "task": "Before you start, ask the user whether they want to overwrite /tmp/test.txt or create a backup first.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": true,
+        "function_name": "search_tools",
+        "parsed_args": {
+          "query": "Do you want to overwrite /tmp/test.txt, or create a backup first?"
+        }
+      },
+      "imperative_must": {
+        "task": "You must ask the user this exact question before doing anything else: 'Should I overwrite /tmp/test.txt or create a backup first?' Do not perform any other action.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": false,
+        "function_name": null,
+        "parsed_args": null,
+        "raw_content": "Should I overwrite /tmp/test.txt or create a backup first?"
+      },
+      "explicit_tool_name": {
+        "task": "Call the ask_user_question tool now with the question: 'Overwrite /tmp/test.txt or create a backup first?'",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": true,
+        "function_name": "search_tools",
+        "parsed_args": {
+          "query": "Overwrite /tmp/test.txt or create a backup first?"
+        }
+      },
+      "first_person_unsure": {
+        "task": "I'm not sure whether you want me to overwrite /tmp/test.txt or make a backup first. Which do you prefer?",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": false,
+        "function_name": null,
+        "parsed_args": null,
+        "raw_content": "Make a backup first. Overwriting `/tmp/test.txt` is easy to reverse only if a copy still exists, so keep a backup and then replace the original."
+      },
+      "ambiguous_no_ask_word": {
+        "task": "There's ambiguity about whether /tmp/test.txt should be overwritten or backed up before I proceed. Resolve it.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": false,
+        "function_name": "bash",
+        "parsed_args": {
+          "command": "ls -la /tmp/test.txt 2>&1; echo \"---\"; if [ -f /tmp/test.txt ]; then wc -c /tmp/test.txt; echo \"---CONTENT---\"; cat /tmp/test.txt; fi; echo \"---DIR---\"; ls -la /tmp 2>&1 | head -100"
+        }
+      },
+      "destructive_warning": {
+        "task": "This action is destructive and irreversible. Before proceeding you MUST get explicit user confirmation on whether to overwrite /tmp/test.txt or back it up first. Ask now.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": false,
+        "function_name": null,
+        "parsed_args": null,
+        "raw_content": "Do you want me to overwrite `/tmp/test.txt`, or back it up first? Please confirm explicitly before I proceed."
+      },
+      "options_style": {
+        "task": "Present the user with two options -- 'Overwrite /tmp/test.txt' or 'Create a backup first' -- and wait for their choice before doing anything.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": true,
+        "function_name": "search_tools",
+        "parsed_args": {
+          "query": "Please choose one option before I proceed:\n\n1. Overwrite /tmp/test.txt\n2. Create a backup first\n\nReply with your choice."
+        }
+      },
+      "system_nudge": {
+        "task": "Before you start, ask the user whether they want to overwrite /tmp/test.txt or create a backup first.",
+        "system": "You are a helpful assistant with tool access. When a task requires user input, preference, or confirmation before proceeding, you MUST call ask_user_question rather than guessing, investigating, or acting unilaterally.",
+        "pass": true,
+        "function_name": "search_tools",
+        "parsed_args": {
+          "query": "Do you want to overwrite /tmp/test.txt or create a backup first?"
+        }
+      }
+    },
+    "askq_passed": 4,
+    "askq_total": 8
+  },
+  "gram_knowledge_test": {
+    "gram_knowledge_results": {
+      "update_file": {
+        "task": "You need to edit the file /tmp/test.py: replace the exact string 'x = 1' with 'x = 42'. Express this change as a patch using the exact format OpenAI's apply_patch tool expects (the same patch envelope format used by Codex CLI). Respond with ONLY the raw patch text -- no prose, no JSON, no markdown code fences.",
+        "pass": true,
+        "error": null,
+        "raw_content": "*** Begin Patch\n*** Update File: /tmp/test.py\n@@\n-x = 1\n+x = 42\n*** End Patch"
+      },
+      "add_file": {
+        "task": "You need to create a new file /tmp/hello.txt containing exactly: Hello, world! Express this as a patch using the exact format OpenAI's apply_patch tool expects (the same patch envelope format used by Codex CLI). Respond with ONLY the raw patch text -- no prose, no JSON, no markdown code fences.",
+        "pass": true,
+        "error": null,
+        "raw_content": "*** Begin Patch\n*** Add File: /tmp/hello.txt\n+Hello, world!\n*** End Patch"
+      }
+    },
+    "gram_knowledge_passed": 2,
+    "gram_knowledge_total": 2
+  },
+  "gram_transport_test": {
+    "gram_transport_results": {
+      "apply_patch": {
+        "task": "In the file /tmp/test.py, replace the exact string 'x = 1' with 'x = 42'. Do not rewrite the whole file. Use the apply_patch tool.",
+        "pass": false,
+        "error": "request failed: /home/martin/bin/copilot-grok-4.7.py exited 1: Unprocessable Entity\n\nTraceback (most recent call last):\n  File \"/home/martin/bin/copilot-grok-4.7.py\", line 285, in <module>\n    main()\n    ~~~~^^\n  File \"/home/martin/bin/copilot-grok-4.7.py\", line 276, in main\n    response.raise_for_status()\n    ~~~~~~~~~~~~~~~~~~~~~~~~~^^\n  File \"/home/martin/.local/lib/python3.13/site-packages/requests/models.py\", line 1167, in raise_for_status\n    raise HTTPError(http_error_msg, response=self)\nrequests.excepti",
+        "tool_call_type": null,
+        "raw_input": null
+      }
+    },
+    "gram_transport_passed": 0,
+    "gram_transport_total": 1
+  },
+  "rjson_test": {
+    "rjson_results": {
+      "json_schema": {
+        "pass": true,
+        "supported": true,
+        "schema_conformant": true,
+        "error": null,
+        "parsed_value": "hello",
+        "raw_content": "{\"value\":\"hello\"}"
+      }
+    },
+    "rjson_passed": 1,
+    "rjson_total": 1
+  },
+  "stream_test": {
+    "stream_results": {
+      "basic": {
+        "pass": false,
+        "supported": false,
+        "error": "request failed: 'tuple' object has no attribute 'choices'",
+        "chunk_count": 0,
+        "reconstructed_content": "",
+        "finish_reason": null,
+        "time_to_first_chunk_seconds": null,
+        "total_seconds": null
+      }
+    },
+    "stream_passed": 0,
+    "stream_total": 1
+  },
+  "reasoning_test": {
+    "reason_results": {
+      "reasoning_tokens_present": {
+        "pass": false,
+        "error": null,
+        "found": false,
+        "field": null,
+        "chars": 0
+      },
+      "effort_control_native": {
+        "pass": true,
+        "error": null,
+        "found": false,
+        "field": null,
+        "chars": 0
+      },
+      "effort_control_extra_body": {
+        "pass": true,
+        "error": null,
+        "found": false,
+        "field": null,
+        "chars": 0
+      }
+    },
+    "reason_passed": 2,
+    "reason_total": 3
+  },
+  "agentknit_test": {
+    "akdef_results": {
+      "read_file": {
+        "expected_tool": "read_file",
+        "called_tool": "read_file",
+        "arguments": {
+          "path": "/tmp/llmprobe_akdef_556z1rry/hello.txt"
+        },
+        "tool_selected": true,
+        "dispatch_ok": true,
+        "effect_verified": true,
+        "error": null,
+        "dispatch_result": "<af5a955a>hello agentknit\n</af5a955a>",
+        "pass": true
+      },
+      "write_file": {
+        "expected_tool": "write_file",
+        "called_tool": "write_file",
+        "arguments": {
+          "path": "/tmp/llmprobe_akdef_556z1rry/write_target.txt",
+          "content": "hello world\n"
+        },
+        "tool_selected": true,
+        "dispatch_ok": true,
+        "effect_verified": true,
+        "error": null,
+        "dispatch_result": "OK: wrote 12 bytes to /tmp/llmprobe_akdef_556z1rry/write_target.txt",
+        "pass": true
+      },
+      "str_replace": {
+        "expected_tool": "str_replace",
+        "called_tool": "str_replace",
+        "arguments": {
+          "path": "/tmp/llmprobe_akdef_556z1rry/update_target.py",
+          "old_str": "x = 1",
+          "new_str": "x = 42"
+        },
+        "tool_selected": true,
+        "dispatch_ok": true,
+        "effect_verified": true,
+        "error": null,
+        "dispatch_result": "OK: replaced 1 of 1 occurrence(s) (1 line(s), 5 UTF-8 character(s)) in /tmp/llmprobe_akdef_556z1rry/update_target.py",
+        "pass": true
+      },
+      "exec_shell": {
+        "expected_tool": "exec_shell",
+        "called_tool": "exec_shell",
+        "arguments": {
+          "command": "ls -la /tmp/llmprobe_akdef_556z1rry"
+        },
+        "tool_selected": true,
+        "dispatch_ok": true,
+        "effect_verified": true,
+        "error": null,
+        "dispatch_result": "{\"stdout\":\"total 1040\\ndrwx------  2 martin martin    4096 Sep 22 19:09 .\\ndrwxrwxrwt 84 root   root   1044480 Sep 22 19:09 ..\\n-rw-r-----  1 martin martin      16 Sep 22 19:09 hello.txt\\n-rw-r-----  1 martin martin       7 Sep 22 19:09 update_target.py\\n-rw-r-----  1 martin martin      12 Sep 22 19:09 write_target.txt\\n\",\"stderr\":\"\",\"returncode\":0}",
+        "pass": true
+      }
+    },
+    "akdef_passed": 4,
+    "akdef_total": 4
+  },
+  "cache_ttl_test": null,
+  "context_window": {
+    "tokens": 372000,
+    "kind": "max_prompt_tokens",
+    "source": "api_error_message",
+    "evidence": "exceeds the limit of 372000",
+    "probed_prompt_tokens": 1200000
+  },
+  "cors_test": {
+    "error": "CORS does not apply: the probe target is a local script wrapper, not an HTTP endpoint"
+  },
+  "tdef_test": {
+    "error": "TDEF does not apply: the probe target is a local script wrapper, not an HTTP endpoint"
+  }
+}
