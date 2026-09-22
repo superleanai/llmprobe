@@ -97,6 +97,20 @@ prints. llmprobe strips that field before parsing the response and files
 the run under that host. Without it the run lands in
 `reports/unknown-server/`; `--server NAME` overrides both.
 
+Some gateways refuse any request missing a vendor header; `--header
+NAME:VALUE` (repeatable) adds it to every HTTP request, and to the headers
+the CORS preflight asks for. GitHub Copilot, for instance, can be probed
+over HTTP directly — which the endpoint-level `CORS` and `TDEF` rounds
+require — with its GitHub OAuth token as the bearer:
+
+```bash
+COPILOT_OAUTH_TOKEN=gho_... python3 probe_inference.py \
+  --endpoint https://api.individual.githubcopilot.com --model grok-4.7 \
+  --key-name COPILOT_OAUTH_TOKEN --header 'Copilot-Integration-Id: vscode-chat' \
+  --tdef-only --tdef-anthropic-base https://api.individual.githubcopilot.com \
+  --tdef-anthropic-model claude-haiku-4.5
+```
+
 `AKDEF` needs `agentknit` importable (a sibling checkout on `sys.path`,
 editable-installed); if it isn't, the test reports an error and every
 other capability still runs. Skip it explicitly with `--no-agentknit-test`.

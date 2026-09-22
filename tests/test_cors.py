@@ -79,6 +79,29 @@ def test_preflight_fails_when_authorization_header_not_allowed(monkeypatch):
     assert result["preflight"]["pass"] is False
 
 
+def test_wildcard_allow_headers_covers_authorization_and_extras(monkeypatch):
+    sent: list[dict] = []
+
+    def fake_send(req):
+        sent.append(dict(req.header_items()))
+        return 200, _preflight_headers(allowed="*")
+
+    monkeypatch.setattr(pi, "_cors_send", fake_send)
+    monkeypatch.setattr(pi, "_EXTRA_HEADERS", {"Copilot-Integration-Id": "x"})
+    pi.ENDPOINT = "https://api.example.com/v1"
+
+    assert pi._cors_run()["preflight"]["pass"] is True
+    assert "copilot-integration-id" in sent[0]["Access-control-request-headers"]
+
+
+def test_preflight_fails_when_extra_header_not_allowed(monkeypatch):
+    monkeypatch.setattr(pi, "_cors_send", lambda req: (200, _preflight_headers()))
+    monkeypatch.setattr(pi, "_EXTRA_HEADERS", {"Copilot-Integration-Id": "x"})
+    pi.ENDPOINT = "https://api.example.com/v1"
+
+    assert pi._cors_run()["preflight"]["pass"] is False
+
+
 def test_preflight_fails_when_allow_origin_does_not_match_probe(monkeypatch):
     monkeypatch.setattr(pi, "_cors_send",
                         lambda req: (200, _preflight_headers(origin="https://other.example")))

@@ -60,6 +60,9 @@ API_TYPE_LABELS = {
 _PROBE_DIR: Path | None = None
 _KEY_NAME: str | None = None
 _PROVIDER: str | None = None
+# Extra request headers (--header) some gateways demand on every call, e.g.
+# GitHub Copilot's Copilot-Integration-Id.
+_EXTRA_HEADERS: dict[str, str] = {}
 _OBSERVED_PROVIDER: str | None = None
 # Upstream URL last reported by a `script:` wrapper (see _script_upstream).
 _SCRIPT_UPSTREAM: str | None = None
@@ -227,6 +230,11 @@ def parse_args() -> argparse.Namespace:
                         "disabled -- a request that provider cannot serve fails instead "
                         "of being silently rerouted. List the choices with "
                         "--list-providers.")
+    p.add_argument("--header", action="append", default=[], dest="headers",
+                   metavar="NAME:VALUE",
+                   help="Extra HTTP header sent on every request to --endpoint "
+                        "(repeatable), for gateways that refuse requests without one, "
+                        "e.g. --header 'Copilot-Integration-Id: vscode-chat'.")
     p.add_argument("--list-providers", action="store_true", dest="list_providers",
                    help="Print the upstream providers OpenRouter can route --model to, "
                         "as slugs usable with --provider, and exit.")
@@ -386,9 +394,10 @@ def make_client(api_key: str) -> "openai.OpenAI | PinnedClient":
         # whitespace-only header value outright, so blank it via
         # default_headers rather than passing it through api_key.
         client = openai.OpenAI(api_key="unused", base_url=ENDPOINT,
-                               default_headers={"Authorization": ""})
+                               default_headers={"Authorization": "", **_EXTRA_HEADERS})
     else:
-        client = openai.OpenAI(api_key=api_key, base_url=ENDPOINT)
+        client = openai.OpenAI(api_key=api_key, base_url=ENDPOINT,
+                               default_headers=_EXTRA_HEADERS or None)
     return PinnedClient(client, _PROVIDER) if _PROVIDER else client
 
 
@@ -2779,7 +2788,7 @@ def _ctx_from_metadata() -> dict | None:
 def _ctx_fetch_models() -> dict | None:
     """GET {endpoint}/models, returning the parsed body or None on any failure."""
     try:
-        headers = {}
+        headers = dict(_EXTRA_HEADERS)
         if _KEY_NAME:
             try:
                 key = get_api_key(_KEY_NAME)
@@ -2997,21 +3006,28 @@ def _cors_wildcard(headers) -> dict:
 
 def _cors_run() -> dict:
     """Replay the browser handshake for POST /chat/completions + GET /models."""
+    # A browser client must send the --header extras too, so the preflight
+    # has to clear them as well.
+    needed = ([h.strip() for h in _CORS_REQUEST_HEADERS.split(",")]
+              + [h.lower() for h in _EXTRA_HEADERS])
     preflight = urllib.request.Request(
         _cors_probe_url("/chat/completions"), method="OPTIONS",
         headers={"Origin": _CORS_REQUEST_ORIGIN,
                  "Access-Control-Request-Method": "POST",
-                 "Access-Control-Request-Headers": _CORS_REQUEST_HEADERS})
+                 "Access-Control-Request-Headers": ", ".join(needed)})
     status, headers = _cors_send(preflight)
     pre = _cors_classify(headers)
     pre["status"] = status
     pre["headers"] = _cors_wildcard(headers)
+    allowed = [h.strip() for h in (pre["allow_headers"] or "").lower().split(",")]
+    # A `*` allow-headers is taken to cover Authorization too: Chrome 151 let a
+    # cross-origin fetch carrying Authorization through such a preflight
+    # (api.individual.githubcopilot.com, 2026-09-22).
     pre["pass"] = bool(
         status is not None
         and _cors_allows_probe_origin(pre["allow_origin"])
-        and "POST" in pre["allow_methods"].upper()
-        and all(h in pre["allow_headers"].lower()
-                for h in ("authorization", "content-type")))
+        and "POST" in (pre["allow_methods"] or "").upper()
+        and all(h in allowed or "*" in allowed for h in needed))
 
     actual = urllib.request.Request(
         _cors_probe_url("/models"), method="GET",
@@ -3263,7 +3279,7 @@ def _tdef_post(url: str, payload: dict, headers: dict) -> tuple[int | None, obje
     """
     req = urllib.request.Request(
         url, method="POST", data=json.dumps(payload).encode(),
-        headers=dict(headers, **{"Content-Type": "application/json"}))
+        headers=dict(_EXTRA_HEADERS, **headers, **{"Content-Type": "application/json"}))
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             body = resp.read().decode("utf-8", "replace")
@@ -4745,6 +4761,11 @@ def main():
     if args.model:
         MODEL = args.model
     _KEY_NAME = args.key_name
+    for raw in args.headers:
+        name, sep, value = raw.partition(":")
+        if not sep or not name.strip():
+            sys.exit(f"--header expects NAME:VALUE, got {raw!r}")
+        _EXTRA_HEADERS[name.strip()] = value.strip()
 
     safe_model = MODEL.replace("/", "_").replace(":", "_")
     server = _safe_server(args.server) if args.server else _known_server_for(ENDPOINT, safe_model)

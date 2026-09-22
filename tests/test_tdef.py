@@ -321,3 +321,19 @@ def test_round_probes_all_three_surfaces_with_the_right_auth(monkeypatch):
     assert anthropic[3]["x-api-key"] == "sk-test"
     assert anthropic[3]["anthropic-version"] == pi._TDEF_ANTHROPIC_VERSION
     assert result["verdict"] == "n/a"
+
+
+def test_extra_headers_ride_on_every_tdef_request(monkeypatch):
+    seen: dict = {}
+
+    def fake_urlopen(req, timeout):
+        seen.update(req.header_items())
+        raise OSError("offline")
+
+    monkeypatch.setattr(pi.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(pi, "_EXTRA_HEADERS", {"Copilot-Integration-Id": "vscode-chat"})
+
+    pi._tdef_post("https://x/responses", {}, {"Authorization": "Bearer k"})
+
+    assert seen["Copilot-integration-id"] == "vscode-chat"
+    assert seen["Authorization"] == "Bearer k"
