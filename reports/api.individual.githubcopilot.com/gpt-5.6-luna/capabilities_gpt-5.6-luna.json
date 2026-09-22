@@ -661,9 +661,85 @@
     "probed_prompt_tokens": 1200000
   },
   "cors_test": {
-    "error": "CORS does not apply: the probe target is a local script wrapper, not an HTTP endpoint"
+    "preflight": {
+      "allow_origin": "*",
+      "allow_methods": "GET, POST, PATCH, DELETE, OPTIONS",
+      "allow_headers": "*",
+      "allow_credentials": null,
+      "expose_headers": null,
+      "status": 200,
+      "headers": {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
+        "access-control-allow-headers": "*"
+      },
+      "pass": true
+    },
+    "actual_response": {
+      "allow_origin": "*",
+      "allow_methods": null,
+      "allow_headers": null,
+      "allow_credentials": null,
+      "expose_headers": null,
+      "status": 400,
+      "headers": {
+        "access-control-allow-origin": "*"
+      },
+      "pass": true
+    },
+    "mode": "wildcard",
+    "allow_origin": "*",
+    "allow_credentials": null,
+    "preflight_passed": true,
+    "actual_response_passed": true,
+    "evidence": "OPTIONS https://api.individual.githubcopilot.com/chat/completions -> access-control-allow-origin: *; GET /models -> access-control-allow-origin: *"
   },
   "tdef_test": {
-    "error": "TDEF does not apply: the probe target is a local script wrapper, not an HTTP endpoint"
-  }
+    "surfaces": {
+      "openai-completions": {
+        "surface": "openai-completions",
+        "url": "https://api.individual.githubcopilot.com/chat/completions",
+        "model": "gpt-5.6-luna",
+        "deferred_request_status": 400,
+        "verdict": "error",
+        "evidence": "HTTP 400: model \"gpt-5.6-luna\" is not accessible via the /chat/completions endpoint unsupported_api_for_model"
+      },
+      "openai-responses": {
+        "surface": "openai-responses",
+        "url": "https://api.individual.githubcopilot.com/responses",
+        "model": "gpt-5.6-luna",
+        "deferred_request_status": 200,
+        "input_tokens": {
+          "bare": 13,
+          "inline": 3739,
+          "deferred": 1393
+        },
+        "token_accounting": "tool schemas cost 3726 input tokens inline; deferring them changed the prompt by 2346",
+        "reachability": "search_then_call",
+        "called_tools": [
+          "warehouse_inventory_lookup"
+        ],
+        "verdict": "native"
+      },
+      "anthropic-messages": {
+        "surface": "anthropic-messages",
+        "url": "https://api.individual.githubcopilot.com/v1/messages",
+        "model": "claude-haiku-4.5",
+        "deferred_request_status": 200,
+        "input_tokens": {
+          "bare": 14,
+          "inline": 5362,
+          "deferred": 1859
+        },
+        "token_accounting": "tool schemas cost 5348 input tokens inline; deferring them changed the prompt by 3503",
+        "reachability": "search_then_call",
+        "called_tools": [
+          "warehouse_inventory_lookup"
+        ],
+        "verdict": "native"
+      }
+    },
+    "verdict": "native"
+  },
+  "observed_provider": null
 }
