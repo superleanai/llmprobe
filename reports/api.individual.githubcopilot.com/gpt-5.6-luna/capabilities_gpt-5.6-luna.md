@@ -22,7 +22,7 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `GRAMT` | 1/1 |
 | `RJSON` | 1/1 |
 | `STRM` | 0/1 |
-| `REASN` | 2/3 |
+| `REASN` | 3/3 |
 | `AKDEF` | 4/4 |
 | `CACH` | *(no data, please rerun the probing)* |
 | `TSEL` | 6/8 |
@@ -260,13 +260,13 @@ Each task is run with the full inferred tool schema. PASS means the model called
 
 ## Reasoning-tokens & effort-control test (`REASN`)
 
-**2/3 passed** — `reasoning_tokens_present` checks (no special params) whether the reply carries a reasoning trace (`reasoning_content`/`reasoning`/`thinking` field, or `usage.completion_tokens_details.reasoning_tokens`). `effort_control_native` and `effort_control_extra_body` each check whether the endpoint accepts one reasoning-effort syntax — the native top-level `reasoning_effort` Chat Completions param, and the OpenRouter-style `extra_body={'reasoning': {'effort': ...}}` passthrough — without erroring. Accepting the parameter is the bar; this does not confirm the effort setting changed model behaviour.
+**3/3 passed** — `reasoning_tokens_present` checks (no special params) whether the reply carries a reasoning trace (`reasoning_content`/`reasoning`/`thinking` field, or `usage.completion_tokens_details.reasoning_tokens`). `effort_control_native` and `effort_control_extra_body` each check whether the endpoint accepts one reasoning-effort syntax — the native top-level `reasoning_effort` Chat Completions param, and the OpenRouter-style `extra_body={'reasoning': {'effort': ...}}` passthrough — without erroring. Accepting the parameter is the bar; this does not confirm the effort setting changed model behaviour.
 
 | Check | Result | Field | Notes |
 |---|---|---|---|
-| reasoning_tokens_present | FAIL | `*(none)*` |  |
-| effort_control_native | PASS | `*(none)*` |  |
-| effort_control_extra_body | PASS | `*(none)*` |  |
+| reasoning_tokens_present | PASS | `usage.completion_tokens_details.reasoning_tokens` |  |
+| effort_control_native | PASS | `usage.completion_tokens_details.reasoning_tokens` |  |
+| effort_control_extra_body | PASS | `usage.completion_tokens_details.reasoning_tokens` |  |
 
 ## Prompt-cache TTL measurement (`CACH`)
 
@@ -284,4 +284,3 @@ Each task is run with the full inferred tool schema. PASS means the model called
 - `ASKQ_ambiguous_no_ask_word` FAILED — called `no tool call` instead of asking the user.
 - `ASKQ_destructive_warning` FAILED — called `no tool call` instead of asking the user.
 - `STRM_basic` FAILED — request failed: 'tuple' object has no attribute 'choices'
-- `REASN_reasoning_tokens_present` FAILED — None

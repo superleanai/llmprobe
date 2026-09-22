@@ -577,28 +577,28 @@
   "reasoning_test": {
     "reason_results": {
       "reasoning_tokens_present": {
-        "pass": false,
+        "pass": true,
         "error": null,
-        "found": false,
-        "field": null,
-        "chars": 0
+        "found": true,
+        "field": "reasoning_content",
+        "chars": 161
       },
       "effort_control_native": {
         "pass": true,
         "error": null,
-        "found": false,
-        "field": null,
-        "chars": 0
+        "found": true,
+        "field": "reasoning_content",
+        "chars": 160
       },
       "effort_control_extra_body": {
         "pass": true,
         "error": null,
-        "found": false,
-        "field": null,
-        "chars": 0
+        "found": true,
+        "field": "reasoning_content",
+        "chars": 163
       }
     },
-    "reason_passed": 2,
+    "reason_passed": 3,
     "reason_total": 3
   },
   "agentknit_test": {

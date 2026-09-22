@@ -22,7 +22,7 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `GRAMT` | 0/1 |
 | `RJSON` | 1/1 |
 | `STRM` | 0/1 |
-| `REASN` | 2/3 |
+| `REASN` | 3/3 |
 | `AKDEF` | 4/4 |
 | `CACH` | *(not run — rerun with `--cache-ttl-test`)* |
 | `TSEL` | 8/8 |
@@ -261,13 +261,13 @@ Each task is run with the full inferred tool schema. PASS means the model called
 
 ## Reasoning-tokens & effort-control test (`REASN`)
 
-**2/3 passed** — `reasoning_tokens_present` checks (no special params) whether the reply carries a reasoning trace (`reasoning_content`/`reasoning`/`thinking` field, or `usage.completion_tokens_details.reasoning_tokens`). `effort_control_native` and `effort_control_extra_body` each check whether the endpoint accepts one reasoning-effort syntax — the native top-level `reasoning_effort` Chat Completions param, and the OpenRouter-style `extra_body={'reasoning': {'effort': ...}}` passthrough — without erroring. Accepting the parameter is the bar; this does not confirm the effort setting changed model behaviour.
+**3/3 passed** — `reasoning_tokens_present` checks (no special params) whether the reply carries a reasoning trace (`reasoning_content`/`reasoning`/`thinking` field, or `usage.completion_tokens_details.reasoning_tokens`). `effort_control_native` and `effort_control_extra_body` each check whether the endpoint accepts one reasoning-effort syntax — the native top-level `reasoning_effort` Chat Completions param, and the OpenRouter-style `extra_body={'reasoning': {'effort': ...}}` passthrough — without erroring. Accepting the parameter is the bar; this does not confirm the effort setting changed model behaviour.
 
 | Check | Result | Field | Notes |
 |---|---|---|---|
-| reasoning_tokens_present | FAIL | `*(none)*` |  |
-| effort_control_native | PASS | `*(none)*` |  |
-| effort_control_extra_body | PASS | `*(none)*` |  |
+| reasoning_tokens_present | PASS | `reasoning_content` |  |
+| effort_control_native | PASS | `reasoning_content` |  |
+| effort_control_extra_body | PASS | `reasoning_content` |  |
 
 ## Missing capabilities
 
@@ -288,4 +288,3 @@ Traceback (most recent call last):
     raise HTTPError(http_error_msg, response=self)
 requests.excepti
 - `STRM_basic` FAILED — request failed: 'tuple' object has no attribute 'choices'
-- `REASN_reasoning_tokens_present` FAILED — None
