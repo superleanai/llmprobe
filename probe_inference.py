@@ -34,6 +34,8 @@ import json
 import os
 import random
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -194,6 +196,19 @@ def parse_args() -> argparse.Namespace:
                         "capabilities_<model>.json, add/refresh its cors_test section, "
                         "re-render the markdown, and exit. Implies --cors-test. "
                         "Requires a previous full probe run.")
+    p.add_argument("--transport-test", action=argparse.BooleanOptionalAction,
+                   dest="transport_test", default=True,
+                   help="Run an extra round that measures the endpoint's network "
+                        "transports from the probe host: IPv6 (AAAA + TLS handshake), "
+                        "HTTP/2 (TLS ALPN) and HTTP/3 (alt-svc + a QUIC version-"
+                        "negotiation probe to UDP/443). No credentials needed. On by "
+                        "default; pass --no-transport-test to skip. Use "
+                        "--transport-only to run just this round against an existing report.")
+    p.add_argument("--transport-only", action="store_true", dest="transport_only",
+                   help="Run only the transport round: load the existing "
+                        "capabilities_<model>.json, add/refresh its transport_test "
+                        "section, re-render the markdown, and exit. Requires a previous "
+                        "full probe run.")
     p.add_argument("--tdef-test", action=argparse.BooleanOptionalAction,
                    dest="tdef_test", default=True,
                    help="Run an extra round that checks whether the endpoint honours "
@@ -553,7 +568,7 @@ _RESULT_KEYS = (
     "quote_test", "token_efficiency_test", "askq_test",
     "gram_knowledge_test", "gram_transport_test", "rjson_test",
     "stream_test", "reasoning_test", "agentknit_test", "cache_ttl_test",
-    "context_window", "cors_test", "tdef_test",
+    "context_window", "cors_test", "transport_test", "tdef_test",
 )
 
 
@@ -3142,6 +3157,342 @@ def _cors_merge(cors_test: dict) -> dict:
     return merged
 
 
+# -- transport test (IPV6 / H2 / H3) -------------------------------------------
+#
+# Which network paths reach the endpoint, measured from the probe host:
+#
+#   IPV6  the host publishes AAAA records, and a TCP+TLS handshake to the first
+#         one completes. When the probe host itself has no IPv6 route the
+#         answer is "untested", never "unreachable": a missing local route
+#         says nothing about the endpoint.
+#   H2    TLS ALPN offers ["h2", "http/1.1"]; the protocol the server selects.
+#   H3    HTTP/3 over QUIC, from two independent signals: an `alt-svc` header
+#         advertising `h3` on a plain GET, and a QUIC listener on UDP/443. The
+#         listener is found without any crypto: a long-header packet with a
+#         reserved version (RFC 9000 section 15, 0x?a?a?a?a) padded to the
+#         1200-byte minimum makes a QUIC server answer with a Version
+#         Negotiation packet listing the versions it speaks (RFC 8999 section 6).
+#
+# No request carries Authorization, so this round needs no credentials.
+
+_QUIC_GREASE_VERSION = 0x1A2A3A4A
+_QUIC_VERSION_NAMES = {0x00000001: "QUIC v1", 0x6B3343CF: "QUIC v2"}
+_TRANSPORT_TIMEOUT_S = 10.0
+_QUIC_TIMEOUT_S = 3.0
+_FAMILIES = (("ipv4", socket.AF_INET), ("ipv6", socket.AF_INET6))
+
+
+def _transport_target() -> tuple[str, int, bool]:
+    """(host, port, is_tls) of ENDPOINT."""
+    parts = urllib.parse.urlsplit(ENDPOINT)
+    tls = parts.scheme == "https"
+    return parts.hostname or "", parts.port or (443 if tls else 80), tls
+
+
+def _transport_resolve(host: str, port: int) -> dict:
+    """A and AAAA answers, in resolver order; `error` when the name fails."""
+    out: dict = {"ipv4": [], "ipv6": []}
+    try:
+        infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        out["error"] = f"{type(e).__name__}: {e}"
+        return out
+    for family, _, _, _, sockaddr in infos:
+        for key, fam in _FAMILIES:
+            if family == fam and sockaddr[0] not in out[key]:
+                out[key].append(sockaddr[0])
+    return out
+
+
+def _has_route(family: int, address: str, port: int) -> bool:
+    """Whether the probe host has a route to `address` (a UDP connect sends nothing)."""
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as s:
+            s.connect((address, port))
+        return True
+    except OSError:
+        return False
+
+
+def _transport_connect(host: str, port: int, tls: bool, family: int, address: str) -> dict:
+    """One TCP (+TLS with ALPN h2,http/1.1) handshake; never raises."""
+    out: dict = {"address": address, "connected": False}
+    t0 = time.monotonic()
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as raw:
+            raw.settimeout(_TRANSPORT_TIMEOUT_S)
+            raw.connect((address, port))
+            out["connect_ms"] = round((time.monotonic() - t0) * 1000)
+            if tls:
+                ctx = ssl.create_default_context()
+                ctx.set_alpn_protocols(["h2", "http/1.1"])
+                with ctx.wrap_socket(raw, server_hostname=host) as s:
+                    out["alpn"] = s.selected_alpn_protocol()
+                    out["tls_version"] = s.version()
+            out["connected"] = True
+    except OSError as e:  # ssl.SSLError is an OSError
+        out["error"] = f"{type(e).__name__}: {e}"
+        out["timed_out"] = isinstance(e, TimeoutError)
+    return out
+
+
+def _quic_probe_packet(dcid: bytes, scid: bytes) -> bytes:
+    """A long-header packet with a reserved version, padded to 1200 bytes."""
+    header = (bytes([0xC0]) + _QUIC_GREASE_VERSION.to_bytes(4, "big")
+              + bytes([len(dcid)]) + dcid + bytes([len(scid)]) + scid)
+    return header + bytes(1200 - len(header))
+
+
+def _quic_parse_version_negotiation(data: bytes, scid: bytes) -> list[int] | None:
+    """Versions listed by a Version Negotiation packet echoing `scid`, else None."""
+    if len(data) < 7 or not data[0] & 0x80 or data[1:5] != b"\0\0\0\0":
+        return None
+    i = 5
+    dcid = data[i + 1:i + 1 + data[i]]
+    i += 1 + data[i]
+    if i >= len(data) or dcid != scid:
+        return None
+    i += 1 + data[i]
+    return [int.from_bytes(data[j:j + 4], "big") for j in range(i, len(data) - 3, 4)]
+
+
+def _quic_version_name(version: int) -> str:
+    if version in _QUIC_VERSION_NAMES:
+        return _QUIC_VERSION_NAMES[version]
+    if version >> 8 == 0xFF0000:
+        return f"draft-{version & 0xFF}"
+    return f"0x{version:08x}"
+
+
+def _quic_send(family: int, address: str, port: int, packet: bytes) -> bytes | None:
+    """Send one datagram; the first reply, or None on timeout/error."""
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as s:
+            s.settimeout(_QUIC_TIMEOUT_S)
+            s.sendto(packet, (address, port))
+            return s.recvfrom(2048)[0]
+    except OSError:
+        return None
+
+
+def _quic_listener(family: int, address: str, port: int) -> dict:
+    """Probe UDP `port` for a QUIC server via Version Negotiation; never raises."""
+    dcid, scid = os.urandom(8), os.urandom(8)
+    reply = _quic_send(family, address, port, _quic_probe_packet(dcid, scid))
+    out: dict = {"address": address, "udp_port": port}
+    if reply is None:
+        out["listener"] = False
+        out["note"] = f"no UDP reply within {_QUIC_TIMEOUT_S:g} s"
+        return out
+    versions = _quic_parse_version_negotiation(reply, scid)
+    out["listener"] = versions is not None
+    if versions is None:
+        out["note"] = f"UDP reply of {len(reply)} bytes is not a QUIC Version Negotiation packet"
+    else:
+        # servers grease the list too (RFC 9000 section 6.3); those entries mean nothing
+        out["versions"] = [_quic_version_name(v) for v in versions
+                           if v & 0x0F0F0F0F != 0x0A0A0A0A]
+    return out
+
+
+def _transport_alt_svc() -> dict:
+    """Status and alt-svc header of a plain GET {base}/models."""
+    req = urllib.request.Request(_cors_probe_url("/models"), method="GET",
+                                 headers=dict(_EXTRA_HEADERS))
+    status, headers = _cors_send(req)
+    return {"status": status, "header": headers.get("alt-svc") if hasattr(headers, "get") else None}
+
+
+def _transport_run() -> dict:
+    host, port, tls = _transport_target()
+    dns = _transport_resolve(host, port)
+    out: dict = {"host": host, "port": port, "tls": tls, "dns": dns, "connect": {}, "quic": {}}
+    if dns.get("error"):
+        return out
+    for key, family in _FAMILIES:
+        addrs = dns[key]
+        if not addrs:
+            continue
+        if _has_route(family, addrs[0], port):
+            out["connect"][key] = _transport_connect(host, port, tls, family, addrs[0])
+        else:
+            out["connect"][key] = {"address": addrs[0], "connected": None,
+                                   "note": f"probe host has no {key.upper()} route"}
+    out["alt_svc"] = _transport_alt_svc()
+    if tls:
+        for key, family in _FAMILIES:
+            leg = out["connect"].get(key) or {}
+            if leg.get("connected"):
+                out["quic"][key] = _quic_listener(family, leg["address"], 443)
+    return out
+
+
+def _transport_reduce(t: dict) -> dict:
+    """Summary verdicts for IPV6 / H2 / H3."""
+    dns = t.get("dns") or {}
+    connect = t.get("connect") or {}
+    v6 = connect.get("ipv6") or {}
+    if dns.get("error"):
+        ipv6 = "untested"
+    elif not dns.get("ipv6"):
+        ipv6 = "no_aaaa"
+    elif v6.get("connected") is None:
+        ipv6 = "untested"
+    else:
+        ipv6 = "reachable" if v6["connected"] else "unreachable"
+    legs = [leg for leg in connect.values() if leg.get("connected")]
+    alpn = next((leg["alpn"] for leg in legs if leg.get("alpn")), None)
+    alt = (t.get("alt_svc") or {}).get("header") or ""
+    quic = list((t.get("quic") or {}).values())
+    return {
+        "ipv6_mode":     ipv6,
+        "http2":         (alpn == "h2") if legs and t.get("tls") else None,
+        "alpn":          alpn,
+        "h3_advertised": bool(re.search(r"(^|[\s,])h3(-\d+)?=", alt)),
+        "quic_listener": any(q.get("listener") for q in quic) if quic else None,
+        "quic_versions": sorted({v for q in quic for v in q.get("versions") or []}),
+    }
+
+
+def _transport_merge(transport_test: dict) -> dict:
+    """Stored dict plus its summary fields (idempotent), like _cors_merge."""
+    if not transport_test or "error" in transport_test:
+        return transport_test
+    merged = dict(transport_test)
+    merged.update(_transport_reduce(merged))
+    return merged
+
+
+def _ipv6_cell(t: dict) -> str:
+    """The `IPV6` capabilities-table cell (`t` merged)."""
+    dns = t.get("dns") or {}
+    mode = t.get("ipv6_mode")
+    if mode == "no_aaaa":
+        return "no AAAA record (IPv4 only)"
+    if mode == "reachable":
+        return f"yes (`{dns['ipv6'][0]}`)"
+    if mode == "unreachable":
+        return f"AAAA `{dns['ipv6'][0]}` published, handshake failed from the probe host"
+    if dns.get("error"):
+        return "untested (name did not resolve)"
+    return "AAAA published; untested (probe host has no IPv6 route)"
+
+
+def _h2_cell(t: dict) -> str:
+    """The `H2` capabilities-table cell (`t` merged)."""
+    if not t.get("tls"):
+        return "untested (plain HTTP endpoint)"
+    if t.get("http2") is None:
+        return "untested (no TLS handshake completed)"
+    return "yes (ALPN `h2`)" if t["http2"] else f"no (ALPN `{t.get('alpn') or 'none'}`)"
+
+
+def _h3_cell(t: dict) -> str:
+    """The `H3` capabilities-table cell (`t` merged)."""
+    if not t.get("tls"):
+        return "untested (plain HTTP endpoint)"
+    if t.get("quic_listener") is None:
+        return "untested (no TLS handshake completed)"
+    versions = ", ".join(t.get("quic_versions") or [])
+    if t.get("h3_advertised") and t["quic_listener"]:
+        return f"yes (`alt-svc` h3; QUIC on UDP/443: {versions})"
+    if t["quic_listener"]:
+        return f"QUIC on UDP/443 ({versions}), but no h3 in `alt-svc`"
+    if t.get("h3_advertised"):
+        return "`alt-svc` advertises h3, but no QUIC reply on UDP/443"
+    return "no (no h3 in `alt-svc`, no QUIC reply on UDP/443)"
+
+
+def transport_test_round() -> dict:
+    """Probe IPv6 reachability, HTTP/2 (ALPN) and HTTP/3 (alt-svc + QUIC)."""
+    section("Transport test -- IPv6, HTTP/2, HTTP/3 (QUIC)")
+    print("\nResolves A/AAAA, runs a TLS handshake per family with ALPN h2,http/1.1,")
+    print("reads alt-svc from GET /models, and sends a QUIC version-negotiation")
+    print("probe to UDP/443. No credentials are sent.\n")
+    if not ENDPOINT.startswith(("http://", "https://")):
+        print("[transport] skipped: a local --script wrapper is not an HTTP endpoint")
+        return {"error": "transport does not apply: the probe target is a local "
+                         "script wrapper, not an HTTP endpoint"}
+    result = _transport_merge(_transport_run())
+    print(f"[transport] IPV6: {_ipv6_cell(result)}")
+    print(f"[transport] H2:   {_h2_cell(result)}")
+    print(f"[transport] H3:   {_h3_cell(result)}")
+    return result
+
+
+_TRANSPORT_CELLS = (("IPV6", _ipv6_cell), ("H2", _h2_cell), ("H3", _h3_cell))
+
+
+def _transport_rows(output: dict) -> list[str]:
+    """The `IPV6` / `H2` / `H3` capabilities-table rows."""
+    t = _transport_merge(output.get("transport_test") or {})
+    if _capability_absent(output, "transport_test"):
+        cells = [f"*({_NO_DATA_NOTE})*"] * 3
+    elif t and "error" not in t:
+        cells = [_md_escape(cell(t)) for _, cell in _TRANSPORT_CELLS]
+    elif t:
+        cells = [f"*(error: {_md_escape(t['error'])})*"] * 3
+    else:
+        cells = ["*(not run — rerun without `--no-transport-test`)*"] * 3
+    return [f"| `{name}` | {cell} |" for (name, _), cell in zip(_TRANSPORT_CELLS, cells)]
+
+
+def _append_transport_section(lines: list[str], output: dict) -> None:
+    """The `## Transport` section: per-family handshakes, alt-svc, QUIC."""
+    heading = "## Transport (`IPV6`, `H2`, `H3`)"
+    t = _transport_merge(output.get("transport_test") or {})
+    if _capability_absent(output, "transport_test"):
+        _append_no_data_section(lines, heading)
+        return
+    if not t:
+        return
+    lines += [heading, ""]
+    if "error" in t:
+        lines += [f"Error: {t['error']}", ""]
+        return
+    lines.append("Measured from the probe host, without credentials: A/AAAA resolution, "
+                 "one TCP+TLS handshake per address family offering ALPN `h2`, "
+                 "`http/1.1`, the `alt-svc` header of a plain GET `/models`, and a "
+                 "QUIC packet with a reserved version sent to UDP/443, which a QUIC "
+                 "server answers with Version Negotiation.")
+    lines.append("")
+    lines.append("| Field | Value |")
+    lines.append("|---|---|")
+    for name, cell in _TRANSPORT_CELLS:
+        lines.append(f"| {name} | {_md_escape(cell(t))} |")
+    dns = t.get("dns") or {}
+    for key in ("ipv4", "ipv6"):
+        lines.append(f"| {key.upper()} addresses | "
+                     f"{_md_escape(', '.join(dns.get(key) or []) or '—')} |")
+    alt = t.get("alt_svc") or {}
+    alt_value = "`" + _md_escape(alt["header"]) + "`" if alt.get("header") else "—"
+    lines.append(f"| alt-svc (GET /models, HTTP {alt.get('status') or '—'}) | {alt_value} |")
+    lines.append("")
+    lines.append("| Family | Address | TCP+TLS | ALPN | TLS | QUIC (UDP/443) |")
+    lines.append("|---|---|---|---|---|---|")
+    for key in ("ipv4", "ipv6"):
+        leg = (t.get("connect") or {}).get(key)
+        if not leg:
+            continue
+        if leg.get("connected"):
+            handshake = f"ok, {leg.get('connect_ms')} ms connect"
+        elif leg.get("connected") is None:
+            handshake = f"untested ({leg.get('note')})"
+        else:
+            handshake = f"failed: {leg.get('error')}"
+        q = (t.get("quic") or {}).get(key)
+        if not q:
+            quic = "—"
+        elif q.get("listener"):
+            quic = ", ".join(q.get("versions") or []) or "Version Negotiation, no versions"
+        else:
+            quic = q.get("note") or "no"
+        lines.append(f"| {key.upper()} | `{leg.get('address')}` | {_md_escape(handshake)} | "
+                     f"{leg.get('alpn') or '—'} | {leg.get('tls_version') or '—'} | "
+                     f"{_md_escape(quic)} |")
+    lines.append("")
+
+
 # -- deferred tool loading test (TDEF) -----------------------------------------
 #
 # "Deferred tool loading" keeps a tool's parameter schema out of the prompt
@@ -3942,6 +4293,7 @@ def render_markdown_report(output: dict) -> str:
         lines.append(f"| `CORS` | *(error: {_md_escape(cors_test['error'])})* |")
     else:
         lines.append("| `CORS` | *(not run — rerun without `--no-cors-test`)* |")
+    lines.extend(_transport_rows(output))
     tdef_test = output.get("tdef_test")
     if _capability_absent(output, "tdef_test"):
         lines.append(f"| `TDEF` | *({_NO_DATA_NOTE})* |")
@@ -4035,6 +4387,8 @@ def render_markdown_report(output: dict) -> str:
         lines.append("")
         lines.append(f"Error: {cors_test['error']}")
         lines.append("")
+
+    _append_transport_section(lines, output)
 
     if _capability_absent(output, "tdef_test"):
         _append_no_data_section(lines, "## Deferred tool loading (`TDEF`)")
@@ -4839,6 +5193,23 @@ def main():
         print(f"\nReport written to {out_path} and {md_path}")
         return
 
+    if args.transport_only:
+        if not Path(out_path).exists():
+            sys.exit(f"Cannot run --transport-only: {out_path} does not exist. "
+                     "Run the full probe first.")
+        with open(out_path) as f:
+            output = json.load(f)
+        print(f"Target: {ENDPOINT}")
+        print(f"Model:  {MODEL}")
+        output["transport_test"] = transport_test_round()
+        md_path = _capabilities_md_path(out_path)
+        with open(out_path, "w") as f:
+            json.dump(output, f, indent=2)
+        with open(md_path, "w") as f:
+            f.write(render_markdown_report(output))
+        print(f"\nReport written to {out_path} and {md_path}")
+        return
+
     if args.tdef_only:
         if Path(out_path).exists():
             with open(out_path) as f:
@@ -4930,6 +5301,7 @@ def main():
         "cache_ttl_test":       None,
         "context_window":       None,
         "cors_test":            None,
+        "transport_test":       None,
         "tdef_test":            None,
     }
 
@@ -5171,6 +5543,13 @@ def main():
             else:
                 output["cors_test"] = {"error": str(e)}
                 print(f"\nERROR in CORS test round: {e}")
+
+    if args.transport_test:
+        try:
+            output["transport_test"] = transport_test_round()
+        except Exception as e:
+            output["transport_test"] = {"error": str(e)}
+            print(f"\nERROR in transport test round: {e}")
 
     if args.tdef_test:
         try:

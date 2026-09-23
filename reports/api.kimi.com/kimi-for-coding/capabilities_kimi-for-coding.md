@@ -26,6 +26,9 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `CACH` | *(no data, please rerun the probing)* |
 | `TSEL` | 5/8 |
 | `CORS` | no access-control-allow-origin |
+| `IPV6` | AAAA published; untested (probe host has no IPv6 route) |
+| `H2` | yes (ALPN `h2`) |
+| `H3` | QUIC on UDP/443 (QUIC v1), but no h3 in `alt-svc` |
 | `TDEF` | **rejected** (openai-completions: rejected, openai-responses: rejected, anthropic-messages: n/a) |
 
 ## Context window
@@ -56,12 +59,30 @@ sent for any of this.
 | Preflight | FAIL — allow-origin present, POST allowed, authorization + content-type headers allowed |
 | Actual response | FAIL — CORS headers also present on a plain Origin-tagged GET |
 | Allow-credentials | — |
-| Evidence | OPTIONS https://openrouter.ai/api/v1/chat/completions -> access-control-allow-origin: (none); GET /models -> access-control-allow-origin: (none) |
+| Evidence | OPTIONS https://api.kimi.com/coding/v1/chat/completions -> access-control-allow-origin: (none); GET /models -> access-control-allow-origin: (none) |
 
 | Probe | Status | Allow-origin | Allow-methods | Allow-headers | Result |
 |---|---|---|---|---|---|
 | preflight (OPTIONS /chat/completions) | 404 | — | — | — | FAIL |
 | actual response (GET /models) | 401 | — | — | — | FAIL |
+
+## Transport (`IPV6`, `H2`, `H3`)
+
+Measured from the probe host, without credentials: A/AAAA resolution, one TCP+TLS handshake per address family offering ALPN `h2`, `http/1.1`, the `alt-svc` header of a plain GET `/models`, and a QUIC packet with a reserved version sent to UDP/443, which a QUIC server answers with Version Negotiation.
+
+| Field | Value |
+|---|---|
+| IPV6 | AAAA published; untested (probe host has no IPv6 route) |
+| H2 | yes (ALPN `h2`) |
+| H3 | QUIC on UDP/443 (QUIC v1), but no h3 in `alt-svc` |
+| IPV4 addresses | 104.18.20.246, 104.18.21.246 |
+| IPV6 addresses | 2606:4700::6812:15f6, 2606:4700::6812:14f6 |
+| alt-svc (GET /models, HTTP 401) | — |
+
+| Family | Address | TCP+TLS | ALPN | TLS | QUIC (UDP/443) |
+|---|---|---|---|---|---|
+| IPV4 | `104.18.20.246` | ok, 6 ms connect | h2 | TLSv1.3 | QUIC v1 |
+| IPV6 | `2606:4700::6812:15f6` | untested (probe host has no IPV6 route) | — | — | — |
 
 ## Deferred tool loading (`TDEF`)
 

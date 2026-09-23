@@ -27,6 +27,9 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `CACH` | *(no data, please rerun the probing)* |
 | `TSEL` | *(no data, please rerun the probing)* |
 | `CORS` | *(no data, please rerun the probing)* |
+| `IPV6` | AAAA published; untested (probe host has no IPv6 route) |
+| `H2` | yes (ALPN `h2`) |
+| `H3` | QUIC on UDP/443 (QUIC v1), but no h3 in `alt-svc` |
 | `TDEF` | **native** (openai-completions: rejected, openai-responses: native, anthropic-messages: n/a) |
 
 ## Context window
@@ -36,6 +39,24 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 ## CORS preflight test (`CORS`)
 
 *(no data, please rerun the probing)*
+
+## Transport (`IPV6`, `H2`, `H3`)
+
+Measured from the probe host, without credentials: A/AAAA resolution, one TCP+TLS handshake per address family offering ALPN `h2`, `http/1.1`, the `alt-svc` header of a plain GET `/models`, and a QUIC packet with a reserved version sent to UDP/443, which a QUIC server answers with Version Negotiation.
+
+| Field | Value |
+|---|---|
+| IPV6 | AAAA published; untested (probe host has no IPv6 route) |
+| H2 | yes (ALPN `h2`) |
+| H3 | QUIC on UDP/443 (QUIC v1), but no h3 in `alt-svc` |
+| IPV4 addresses | 104.18.2.115, 104.18.3.115 |
+| IPV6 addresses | 2606:4700::6812:273, 2606:4700::6812:373 |
+| alt-svc (GET /models, HTTP 200) | — |
+
+| Family | Address | TCP+TLS | ALPN | TLS | QUIC (UDP/443) |
+|---|---|---|---|---|---|
+| IPV4 | `104.18.2.115` | ok, 4 ms connect | h2 | TLSv1.3 | QUIC v1 |
+| IPV6 | `2606:4700::6812:273` | untested (probe host has no IPV6 route) | — | — | — |
 
 ## Deferred tool loading (`TDEF`)
 

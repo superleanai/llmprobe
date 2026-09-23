@@ -804,5 +804,56 @@
       }
     },
     "verdict": "native"
+  },
+  "transport_test": {
+    "host": "openrouter.ai",
+    "port": 443,
+    "tls": true,
+    "dns": {
+      "ipv4": [
+        "104.18.2.115",
+        "104.18.3.115"
+      ],
+      "ipv6": [
+        "2606:4700::6812:273",
+        "2606:4700::6812:373"
+      ]
+    },
+    "connect": {
+      "ipv4": {
+        "address": "104.18.2.115",
+        "connected": true,
+        "connect_ms": 18,
+        "alpn": "h2",
+        "tls_version": "TLSv1.3"
+      },
+      "ipv6": {
+        "address": "2606:4700::6812:273",
+        "connected": null,
+        "note": "probe host has no IPV6 route"
+      }
+    },
+    "quic": {
+      "ipv4": {
+        "address": "104.18.2.115",
+        "udp_port": 443,
+        "listener": true,
+        "versions": [
+          "QUIC v1"
+        ]
+      }
+    },
+    "alt_svc": {
+      "status": 200,
+      "header": null
+    },
+    "ipv6_mode": "untested",
+    "http2": true,
+    "alpn": "h2",
+    "h3_advertised": false,
+    "quic_listener": true,
+    "quic_versions": [
+      "QUIC v1"
+    ]
   }
 }

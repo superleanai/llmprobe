@@ -549,5 +549,64 @@
       }
     },
     "verdict": "rejected"
+  },
+  "transport_test": {
+    "host": "api.z.ai",
+    "port": 443,
+    "tls": true,
+    "dns": {
+      "ipv4": [
+        "47.245.163.4",
+        "47.245.170.100"
+      ],
+      "ipv6": [
+        "240b:4005:115:d950:857e:ac8:4d94:3b98",
+        "240b:4005:115:d90c:21db:4065:f33f:7db"
+      ]
+    },
+    "connect": {
+      "ipv4": {
+        "address": "47.245.163.4",
+        "connected": true,
+        "connect_ms": 27,
+        "alpn": "h2",
+        "tls_version": "TLSv1.3"
+      },
+      "ipv6": {
+        "address": "240b:4005:115:d950:857e:ac8:4d94:3b98",
+        "connected": null,
+        "note": "probe host has no IPV6 route"
+      }
+    },
+    "quic": {
+      "ipv4": {
+        "address": "47.245.163.4",
+        "udp_port": 443,
+        "listener": true,
+        "versions": [
+          "QUIC v1",
+          "draft-29",
+          "draft-30",
+          "draft-31",
+          "draft-32"
+        ]
+      }
+    },
+    "alt_svc": {
+      "status": 401,
+      "header": "h3=\":443\"; ma=3600"
+    },
+    "ipv6_mode": "untested",
+    "http2": true,
+    "alpn": "h2",
+    "h3_advertised": true,
+    "quic_listener": true,
+    "quic_versions": [
+      "QUIC v1",
+      "draft-29",
+      "draft-30",
+      "draft-31",
+      "draft-32"
+    ]
   }
 }

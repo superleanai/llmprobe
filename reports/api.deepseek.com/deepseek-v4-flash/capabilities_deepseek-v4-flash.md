@@ -26,6 +26,9 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `CACH` | TTL > 10.0 min |
 | `TSEL` | 7/8 |
 | `CORS` | reflected origin `https://llmprobe.example` |
+| `IPV6` | no AAAA record (IPv4 only) |
+| `H2` | yes (ALPN `h2`) |
+| `H3` | QUIC on UDP/443 (QUIC v1), but no h3 in `alt-svc` |
 | `TDEF` | **accepted-but-ignored** (openai-completions: rejected, openai-responses: accepted-but-ignored, anthropic-messages: rejected) |
 
 ## Context window
@@ -56,12 +59,29 @@ sent for any of this.
 | Preflight | PASS — allow-origin present, POST allowed, authorization + content-type headers allowed |
 | Actual response | PASS — CORS headers also present on a plain Origin-tagged GET |
 | Allow-credentials | yes |
-| Evidence | OPTIONS https://openrouter.ai/api/v1/chat/completions -> access-control-allow-origin: https://llmprobe.example; GET /models -> access-control-allow-origin: https://llmprobe.example |
+| Evidence | OPTIONS https://api.deepseek.com/chat/completions -> access-control-allow-origin: https://llmprobe.example; GET /models -> access-control-allow-origin: https://llmprobe.example |
 
 | Probe | Status | Allow-origin | Allow-methods | Allow-headers | Result |
 |---|---|---|---|---|---|
 | preflight (OPTIONS /chat/completions) | 200 | `https://llmprobe.example` | `POST` | `authorization, content-type` | PASS |
 | actual response (GET /models) | 401 | `https://llmprobe.example` | — | — | PASS |
+
+## Transport (`IPV6`, `H2`, `H3`)
+
+Measured from the probe host, without credentials: A/AAAA resolution, one TCP+TLS handshake per address family offering ALPN `h2`, `http/1.1`, the `alt-svc` header of a plain GET `/models`, and a QUIC packet with a reserved version sent to UDP/443, which a QUIC server answers with Version Negotiation.
+
+| Field | Value |
+|---|---|
+| IPV6 | no AAAA record (IPv4 only) |
+| H2 | yes (ALPN `h2`) |
+| H3 | QUIC on UDP/443 (QUIC v1), but no h3 in `alt-svc` |
+| IPV4 addresses | 3.173.21.63 |
+| IPV6 addresses | — |
+| alt-svc (GET /models, HTTP 401) | — |
+
+| Family | Address | TCP+TLS | ALPN | TLS | QUIC (UDP/443) |
+|---|---|---|---|---|---|
+| IPV4 | `3.173.21.63` | ok, 4 ms connect | h2 | TLSv1.3 | QUIC v1 |
 
 ## Deferred tool loading (`TDEF`)
 

@@ -778,5 +778,47 @@
       }
     },
     "verdict": "accepted-but-ignored"
+  },
+  "transport_test": {
+    "host": "api.deepseek.com",
+    "port": 443,
+    "tls": true,
+    "dns": {
+      "ipv4": [
+        "3.173.21.63"
+      ],
+      "ipv6": []
+    },
+    "connect": {
+      "ipv4": {
+        "address": "3.173.21.63",
+        "connected": true,
+        "connect_ms": 7,
+        "alpn": "h2",
+        "tls_version": "TLSv1.3"
+      }
+    },
+    "quic": {
+      "ipv4": {
+        "address": "3.173.21.63",
+        "udp_port": 443,
+        "listener": true,
+        "versions": [
+          "QUIC v1"
+        ]
+      }
+    },
+    "alt_svc": {
+      "status": 401,
+      "header": null
+    },
+    "ipv6_mode": "no_aaaa",
+    "http2": true,
+    "alpn": "h2",
+    "h3_advertised": false,
+    "quic_listener": true,
+    "quic_versions": [
+      "QUIC v1"
+    ]
   }
 }

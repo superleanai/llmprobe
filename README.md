@@ -27,6 +27,9 @@ pinned to one upstream provider of an aggregator nests one level deeper,
 | `TSEL` | Model calls the right tool in a list |
 | `AKDEF` | Model uses agentknit's real default tools (`read_file`/`write_file`/`str_replace`/`exec_shell`) correctly end to end |
 | `CORS` | Endpoint clears both browser CORS legs for cross-origin POSTs (wildcard, reflected origin, blocked, or none) |
+| `IPV6` | Endpoint publishes AAAA records and completes a TLS handshake over IPv6 from the probe host |
+| `H2` | Endpoint selects `h2` in TLS ALPN |
+| `H3` | Endpoint advertises `h3` in `alt-svc` and answers QUIC on UDP/443 (versions listed) |
 | `TDEF` | Endpoint honours deferred tool loading (`defer_loading` + tool search) per protocol surface, or silently ignores it |
 | Context window | Model's context-window size, recovered from `/models` metadata or the endpoint's own rejection message |
 
@@ -121,7 +124,9 @@ off by default — it takes several minutes of real waiting. Enable it with
 
 `CORS` needs no credentials at all (it is a property of the endpoint's HTTP
 layer, and its requests carry no `Authorization`), so an existing report can
-be refreshed any time with `--cors-only --endpoint <base-url>`.
+be refreshed any time with `--cors-only --endpoint <base-url>`. The same holds
+for `IPV6`/`H2`/`H3` with `--transport-only`; they are measured from the probe
+host, so a host without an IPv6 route records `IPV6` as untested.
 
 Run `python3 probe_inference.py --help` for every flag.
 

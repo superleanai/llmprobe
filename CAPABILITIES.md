@@ -310,10 +310,11 @@ Two endpoint-owned sources are tried in order of trust:
   first cold rung). Enable it with `--cache-ttl-test`. Unlike every other
   capability it is informational, not pass/fail, so it never appears in the
   "Missing capabilities" section when skipped.
-- `CORS` is the only capability measured without a model behind it: it is a
-  property of the endpoint's HTTP layer, not of the model, and its two
-  requests carry no Authorization at all, so `--cors-only` refreshes an
-  existing report with no credentials needed.
+- `CORS`, `IPV6`, `H2` and `H3` are measured without a model behind them:
+  they are properties of the endpoint's network and HTTP layers, not of the
+  model, and their requests carry no Authorization at all, so `--cors-only`
+  and `--transport-only` refresh an existing report with no credentials
+  needed.
 
 ## CORS
 
@@ -343,6 +344,28 @@ to cover both `authorization` and `content-type`; a preflight missing those
 fails in the browser exactly like a missing origin does. A successful actual
 response alone does not make an endpoint browser-direct: both legs must pass.
 The two requests carry no Authorization, so this round needs no credentials.
+
+## Transport: `IPV6`, `H2`, `H3`
+
+**Capability:** which network paths reach the endpoint. Reported as
+`transport_test` in the JSON, three rows in the capabilities table and a
+`## Transport` section in the Markdown report. Measured from the probe host.
+
+- **`IPV6`:** AAAA records published, and a TCP+TLS handshake to the first
+  one completes. Range: `reachable`, `unreachable` (handshake failed or timed
+  out), `no_aaaa`, or `untested` when the probe host has no IPv6 route — a
+  missing local route says nothing about the endpoint.
+- **`H2`:** TLS ALPN offers `h2`, `http/1.1`; the protocol the server
+  selects. Range: yes (`h2`) / no (the ALPN it chose instead).
+- **`H3`:** two independent signals. `alt-svc` on a plain GET `/models`
+  advertising `h3`, and a QUIC listener on UDP/443: a long-header packet
+  with a reserved version (RFC 9000 §15) padded to 1200 bytes makes a QUIC
+  server reply with Version Negotiation listing the versions it speaks
+  (RFC 8999 §6) — no QUIC crypto needed. Greased versions in the reply are
+  dropped. A listener without `alt-svc` means browsers will not upgrade on
+  their own; clients must try QUIC directly.
+- **Source:** `transport_test` (enabled by default; disable with
+  `--no-transport-test`; refresh an existing report with `--transport-only`)
 
 ## `TDEF`
 

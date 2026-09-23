@@ -26,6 +26,9 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `CACH` | *(no data, please rerun the probing)* |
 | `TSEL` | *(no data, please rerun the probing)* |
 | `CORS` | preflight or response blocks browser-direct access |
+| `IPV6` | AAAA published; untested (probe host has no IPv6 route) |
+| `H2` | yes (ALPN `h2`) |
+| `H3` | yes (`alt-svc` h3; QUIC on UDP/443: QUIC v1, draft-29, draft-30, draft-31, draft-32) |
 | `TDEF` | **rejected** (openai-completions: rejected, openai-responses: error, anthropic-messages: error) |
 
 ## Context window
@@ -56,12 +59,30 @@ sent for any of this.
 | Preflight | FAIL — allow-origin present, POST allowed, authorization + content-type headers allowed |
 | Actual response | PASS — CORS headers also present on a plain Origin-tagged GET |
 | Allow-credentials | yes |
-| Evidence | OPTIONS https://openrouter.ai/api/v1/chat/completions -> access-control-allow-origin: (none); GET /models -> access-control-allow-origin: https://llmprobe.example |
+| Evidence | OPTIONS https://api.z.ai/api/coding/paas/v4/chat/completions -> access-control-allow-origin: (none); GET /models -> access-control-allow-origin: https://llmprobe.example |
 
 | Probe | Status | Allow-origin | Allow-methods | Allow-headers | Result |
 |---|---|---|---|---|---|
 | preflight (OPTIONS /chat/completions) | 200 | — | — | — | FAIL |
 | actual response (GET /models) | 401 | `https://llmprobe.example` | — | — | PASS |
+
+## Transport (`IPV6`, `H2`, `H3`)
+
+Measured from the probe host, without credentials: A/AAAA resolution, one TCP+TLS handshake per address family offering ALPN `h2`, `http/1.1`, the `alt-svc` header of a plain GET `/models`, and a QUIC packet with a reserved version sent to UDP/443, which a QUIC server answers with Version Negotiation.
+
+| Field | Value |
+|---|---|
+| IPV6 | AAAA published; untested (probe host has no IPv6 route) |
+| H2 | yes (ALPN `h2`) |
+| H3 | yes (`alt-svc` h3; QUIC on UDP/443: QUIC v1, draft-29, draft-30, draft-31, draft-32) |
+| IPV4 addresses | 47.245.163.4, 47.245.170.100 |
+| IPV6 addresses | 240b:4005:115:d950:857e:ac8:4d94:3b98, 240b:4005:115:d90c:21db:4065:f33f:7db |
+| alt-svc (GET /models, HTTP 401) | `h3=":443"; ma=3600` |
+
+| Family | Address | TCP+TLS | ALPN | TLS | QUIC (UDP/443) |
+|---|---|---|---|---|---|
+| IPV4 | `47.245.163.4` | ok, 27 ms connect | h2 | TLSv1.3 | QUIC v1, draft-29, draft-30, draft-31, draft-32 |
+| IPV6 | `240b:4005:115:d950:857e:ac8:4d94:3b98` | untested (probe host has no IPV6 route) | — | — | — |
 
 ## Deferred tool loading (`TDEF`)
 
