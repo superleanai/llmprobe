@@ -30,6 +30,7 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `H2` | yes (ALPN `h2`) |
 | `H3` | QUIC on UDP/443 (QUIC v1), but no h3 in `alt-svc` |
 | `TDEF` | **accepted-but-ignored** (openai-completions: rejected, openai-responses: accepted-but-ignored, anthropic-messages: rejected) |
+| `TMEM` | **inline** (call imitated in content with tools omitted) |
 
 ## Context window
 
@@ -102,6 +103,31 @@ something only a deferred tool can answer.
 | `anthropic-messages` | rejected | — | — | rejects `tool_search` — HTTP 400: Failed to deserialize the JSON body into the target type: tools[4]: unknown variant `tool_search_tool_bm25_20251119`, expected `web_search_20250305` or `web_search_20260209` at line 1 col... |
 
 `native` means the schemas genuinely left the prompt; `accepted-but-ignored` means the field was swallowed and the schemas were billed anyway; `rejected` means the endpoint said so; `n/a` means the surface is not served here.
+
+## Tool-definition memory (`TMEM`)
+
+**inline** — turn 2 with no tools array answers in plain text but embeds a call-shaped blob in the content.
+
+Every turn of a Chat-Completions agent normally resends the
+whole `tools` array. This round asks whether the definitions
+sent once are remembered: turn 1 offers one tool and produces a
+structured call; turn 2 replays that history (assistant
+`tool_calls` plus the `tool` result) with no `tools` field at
+all, and asks a second question answerable only through the
+same tool. A control leg resends `tools` on the identical
+messages to prove the task itself is answerable.
+
+| Leg | Tools sent | Result | Notes |
+|---|---|---|---|
+| seed | yes | structured tool_call | `package_tracker_lookup` |
+| memory | no | inline call in content | `package_tracker_lookup` (invoke-xml) — <｜｜DSML｜｜ calls> <｜｜DSML｜｜ invoke name="package_tracker_lookup"> <｜｜DSML｜｜ parameter name="tracking_number" string="true">TRK-9902-C</｜｜DSML｜｜ parameter> </｜｜DSML｜｜ invoke> </｜｜DSML｜｜ calls> |
+| control | yes | structured tool_call | `package_tracker_lookup` |
+
+`remembered` means the definitions sent once are enough;
+`inline` means the model imitates a call in plain text with no
+structured channel; `forgotten` means a plain answer with no call;
+`rejected` means the endpoint refused the tool_calls-carrying
+history outright.
 
 ## Format detection & call delivery (`TCALL`)
 

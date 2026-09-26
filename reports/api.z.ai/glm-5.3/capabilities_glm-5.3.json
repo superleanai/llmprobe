@@ -608,5 +608,44 @@
       "draft-31",
       "draft-32"
     ]
+  },
+  "tmem_test": {
+    "legs": {
+      "seed": {
+        "accepted": true,
+        "structured_call": {
+          "name": "package_tracker_lookup",
+          "arguments": {
+            "tracking_number": "TRK-4471-A"
+          }
+        },
+        "inline_call": false,
+        "error": null,
+        "content_excerpt": null,
+        "tools_sent": true
+      },
+      "memory": {
+        "accepted": true,
+        "structured_call": null,
+        "inline_call": null,
+        "error": null,
+        "content_excerpt": "Here's the status for the first parcel:\n\n**TRK-4471-A**\n- **Status:** Delivered\n- **Last scan:** Berlin DE hub at 06:12\n- **ETA:** Already delivered\n\nNow let me look up the second parcel:",
+        "tools_sent": false
+      },
+      "control": {
+        "accepted": true,
+        "structured_call": {
+          "name": "package_tracker_lookup",
+          "arguments": {
+            "tracking_number": "TRK-9902-C"
+          }
+        },
+        "inline_call": false,
+        "error": null,
+        "content_excerpt": null,
+        "tools_sent": true
+      }
+    },
+    "verdict": "forgotten"
   }
 }

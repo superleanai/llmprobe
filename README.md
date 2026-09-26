@@ -31,6 +31,7 @@ pinned to one upstream provider of an aggregator nests one level deeper,
 | `H2` | Endpoint selects `h2` in TLS ALPN |
 | `H3` | Endpoint advertises `h3` in `alt-svc` and answers QUIC on UDP/443 (versions listed) |
 | `TDEF` | Endpoint honours deferred tool loading (`defer_loading` + tool search) per protocol surface, or silently ignores it |
+| `TMEM` | Tool definitions sent once are remembered on later turns without resending `tools` |
 | Context window | Model's context-window size, recovered from `/models` metadata or the endpoint's own rejection message |
 
 Full definitions, units, and ranges: [CAPABILITIES.md](CAPABILITIES.md).

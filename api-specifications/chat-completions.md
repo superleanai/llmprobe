@@ -449,6 +449,25 @@ tools whose schemas should stay out of the prompt until the model asks for them
 in the dialects listed above. Dated server-tool types such as
 `tool_search_tool_bm25_20251119` are rejected here too.
 
+### Are the tool definitions remembered without resending `tools`?
+
+The protocol is stateless, so every client resends the whole `tools` array on
+each turn. Sending it once and letting the conversation history carry it
+forward is possible in theory — the model's own turn-1 `tool_calls` sit in
+`messages` — but no endpoint tested makes it work:
+
+| Endpoint | Turn 2 with no `tools` array | What comes back |
+|---|---|---|
+| DeepSeek (`deepseek-flash`) | 200, **inline** | the model emits its internal `<｜DSML｜ invoke name="package_tracker_lookup">` envelope verbatim in `content` — right tool, right arguments, no structured `tool_calls` |
+| z.ai (`glm-5.3`) | 200, **forgotten** | plain text: “I don’t have access to a package tracking tool in this environment” |
+
+On both, the identical messages *with* `tools` resent produce a structured
+`tool_calls` reply, so the task itself is answerable and it is the omitted
+array that changes the outcome. DeepSeek is the instructive case: the model
+remembers the tool and formats a complete call, but with no `tools` in the
+request the endpoint offers no channel to carry it — the definitions live in
+the request, not in the conversation.
+
 ### CORS: can a browser call this directly?
 
 Two legs matter: the `OPTIONS` preflight, which must allow `POST` plus the

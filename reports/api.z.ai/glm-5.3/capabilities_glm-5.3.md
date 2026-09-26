@@ -30,6 +30,7 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `H2` | yes (ALPN `h2`) |
 | `H3` | yes (`alt-svc` h3; QUIC on UDP/443: QUIC v1, draft-29, draft-30, draft-31, draft-32) |
 | `TDEF` | **rejected** (openai-completions: rejected, openai-responses: error, anthropic-messages: error) |
+| `TMEM` | **forgotten** (plain answer, tools must be resent) |
 
 ## Context window
 
@@ -103,6 +104,31 @@ something only a deferred tool can answer.
 | `anthropic-messages` | error | — | — | HTTP 429: rate_limit_error 1310 [1310][Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-09-21 00:27:25][20260916133221582d8f5b8065466b] |
 
 `native` means the schemas genuinely left the prompt; `accepted-but-ignored` means the field was swallowed and the schemas were billed anyway; `rejected` means the endpoint said so; `n/a` means the surface is not served here.
+
+## Tool-definition memory (`TMEM`)
+
+**forgotten** — turn 2 with no tools array answers in plain text, no call.
+
+Every turn of a Chat-Completions agent normally resends the
+whole `tools` array. This round asks whether the definitions
+sent once are remembered: turn 1 offers one tool and produces a
+structured call; turn 2 replays that history (assistant
+`tool_calls` plus the `tool` result) with no `tools` field at
+all, and asks a second question answerable only through the
+same tool. A control leg resends `tools` on the identical
+messages to prove the task itself is answerable.
+
+| Leg | Tools sent | Result | Notes |
+|---|---|---|---|
+| seed | yes | structured tool_call | `package_tracker_lookup` |
+| memory | no | plain text | Here's the status for the first parcel:  **TRK-4471-A** - **Status:** Delivered - **Last scan:** Berlin DE hub at 06:12 - **ETA:** Already delivered  Now let me look up the second parcel: |
+| control | yes | structured tool_call | `package_tracker_lookup` |
+
+`remembered` means the definitions sent once are enough;
+`inline` means the model imitates a call in plain text with no
+structured channel; `forgotten` means a plain answer with no call;
+`rejected` means the endpoint refused the tool_calls-carrying
+history outright.
 
 ## Format detection & call delivery (`TCALL`)
 

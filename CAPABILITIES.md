@@ -422,6 +422,32 @@ than under `--endpoint` (`https://api.deepseek.com/anthropic`,
 host; `--tdef-responses-base`, `--tdef-anthropic-base` and
 `--tdef-anthropic-model` override the guess for vendors that disagree.
 
+## `TMEM`
+
+**Capability:** Whether the tool definitions can be sent *once* and remembered
+on later turns, instead of being resent on every request. Turn 1 offers one
+tool (`package_tracker_lookup`) and must produce a structured call; turn 2
+replays that history (assistant `tool_calls` plus the `tool` result) with **no
+`tools` field at all** and asks a second question answerable only through the
+same tool. A control leg resends `tools` on the identical messages to prove the
+task is answerable — a control that fails makes the round an `error`, not a
+memory verdict.
+
+- **Unit:** one verdict
+- **Range:** `remembered` (structured tool_call with no tools resent) /
+  `inline` (the model imitates a call in message content — a `<tool_call>`
+  blob or a private invoke envelope, e.g. DeepSeek's `<｜DSML｜ invoke …>`) /
+  `forgotten` (accepted, plain text) / `rejected` (4xx on the
+  tool_calls-carrying history with no `tools` array) / `error` (seed or
+  control leg failed)
+- **Source:** `tmem_test` (enabled by default; disable with `--no-tmem-test`;
+  refresh an existing report with `--tmem-only`)
+
+`inline` is the interesting middle verdict: the model demonstrably remembers
+the tool exists (it names it, with arguments), but the endpoint gives it no
+structured channel once `tools` is omitted — the definitions are remembered
+by the *model*, not by the *API surface*.
+
 ## Provider pinning on aggregators
 
 Not a capability, but a precondition for measuring one on an aggregator.

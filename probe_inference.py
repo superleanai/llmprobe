@@ -209,6 +209,23 @@ def parse_args() -> argparse.Namespace:
                         "capabilities_<model>.json, add/refresh its transport_test "
                         "section, re-render the markdown, and exit. Requires a previous "
                         "full probe run.")
+    p.add_argument("--tmem-test", action=argparse.BooleanOptionalAction,
+                   dest="tmem_test", default=True,
+                   help="Run an extra round that checks whether a multi-turn "
+                        "conversation really needs the tool definitions resent "
+                        "every turn: turn 1 offers a tool and makes a call, turn 2 "
+                        "replays that history (assistant tool_calls + tool result) "
+                        "but omits the tools field entirely. A structured tool_call "
+                        "back means the definitions sent once are remembered across "
+                        "turns; a plain-text answer or an inline imitation means "
+                        "they are not. On by default; pass --no-tmem-test to skip. "
+                        "Use --tmem-only to run just this round against an existing "
+                        "report.")
+    p.add_argument("--tmem-only", action="store_true", dest="tmem_only",
+                   help="Run only the TMEM round: load the existing "
+                        "capabilities_<model>.json, add/refresh its tmem_test "
+                        "section, re-render the markdown, and exit. Implies "
+                        "--tmem-test. Requires a previous full probe run.")
     p.add_argument("--tdef-test", action=argparse.BooleanOptionalAction,
                    dest="tdef_test", default=True,
                    help="Run an extra round that checks whether the endpoint honours "
@@ -569,6 +586,7 @@ _RESULT_KEYS = (
     "gram_knowledge_test", "gram_transport_test", "rjson_test",
     "stream_test", "reasoning_test", "agentknit_test", "cache_ttl_test",
     "context_window", "cors_test", "transport_test", "tdef_test",
+    "tmem_test",
 )
 
 
@@ -3493,6 +3511,220 @@ def _append_transport_section(lines: list[str], output: dict) -> None:
     lines.append("")
 
 
+# -- tool-definition memory test (TMEM) ----------------------------------------
+#
+# Every Chat-Completions agent today resends the whole `tools` array on every
+# turn, because the protocol is stateless and few inference providers do
+# anything else. In theory one could send the definitions once, at the first
+# turn, and let the conversation history carry them forward -- the model
+# "remembers" the tool through its own turn-1 tool_calls in the messages. This
+# round measures whether the endpoint supports that at all:
+#
+#   seed     -- turn 1 offers the tool and asks something answerable only
+#               through it; the reply must carry a structured tool_call.
+#   memory   -- turn 2 replays the full history (assistant tool_calls + the
+#               tool result) and asks a *second* question answerable only
+#               through the same tool, but omits `tools` entirely.
+#   control  -- the same turn-2 messages with `tools` resent, to prove the
+#               task itself is answerable; a control that fails means the
+#               memory leg measured the wrong thing and is reported as an
+#               error, not as "forgotten".
+#
+# Verdicts: `remembered` (structured tool_call with no tools resent),
+# `inline` (the model imitates a call inside message content -- it remembers
+# the tool exists but the endpoint gives it no channel to call it),
+# `forgotten` (accepted, plain text), `rejected` (the endpoint 4xx'd the
+# history carrying tool_calls without a matching tools array -- at least
+# honest), `error` (seed or control leg failed).
+
+_TMEM_TOOL = [{
+    "type": "function",
+    "function": {
+        "name": "package_tracker_lookup",
+        "description": "Look up the live delivery status of one parcel by its "
+                       "tracking number. Returns status, last scan location and "
+                       "estimated delivery date. This is the only way to obtain "
+                       "parcel status.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "tracking_number": {
+                    "type": "string",
+                    "description": "The parcel tracking number, e.g. TRK-4471-A."},
+            },
+            "required": ["tracking_number"],
+        },
+    },
+}]
+
+_TMEM_SEED_PROMPT = (
+    "Please look up the delivery status of parcel TRK-4471-A. "
+    "You must use the package_tracker_lookup tool; do not answer from memory."
+)
+
+_TMEM_MEMORY_PROMPT = (
+    "Thanks. Now also look up parcel TRK-9902-C the same way. "
+    "You must call the same tool; do not answer from memory."
+)
+
+
+_TMEM_INVOKE_RE = re.compile(
+    r'<[^\s>]*\s*invoke\s+name\s*=\s*"([^"]+)"', re.IGNORECASE)
+
+
+def _tmem_tool_call(resp) -> dict | None:
+    """First structured tool_call on the message, if any: name + parsed args."""
+    msg = resp.choices[0].message
+    if not msg.tool_calls:
+        return None
+    tc = msg.tool_calls[0]
+    try:
+        arguments = json.loads(tc.function.arguments)
+    except (json.JSONDecodeError, ValueError, TypeError):
+        arguments = {}
+    return {"name": tc.function.name, "arguments": arguments}
+
+
+def _tmem_inline_call(resp) -> dict | None:
+    """A call imitated in message content, in any of the shapes seen in the wild.
+
+    Beyond the `<tool_call>` JSON and bare-JSON shapes the shared extractor
+    knows, models whose endpoint speaks a private markup answer with that
+    markup verbatim in content when no `tools` array declares the channel --
+    DeepSeek emits its internal `<｜DSML｜ invoke name="...">` envelope that
+    way, name and arguments intact. All are "the model remembers the tool,
+    the endpoint gives it no structured channel".
+    """
+    via_extractor = extract_call_from_response(resp)
+    if via_extractor:
+        return {"name": via_extractor.function_name, "style": "tool_call/json"}
+    content = resp.choices[0].message.content or ""
+    m = _TMEM_INVOKE_RE.search(content)
+    if m:
+        return {"name": m.group(1), "style": "invoke-xml"}
+    return None
+
+
+def _tmem_verdict(memory: dict, control: dict) -> str:
+    """Combine the three legs into one verdict (see the round comment)."""
+    if not memory["accepted"]:
+        return "rejected"
+    if not control["accepted"] or not control["structured_call"]:
+        # The task itself failed with tools resent, so the memory leg measured
+        # the wrong thing: call it an error rather than a memory verdict.
+        return "error"
+    if memory["structured_call"]:
+        return "remembered"
+    if memory["inline_call"]:
+        return "inline"
+    return "forgotten"
+
+
+def _tmem_cell(tmem: dict) -> str:
+    """The `TMEM` capabilities-table cell."""
+    verdict = tmem.get("verdict", "n/a")
+    if verdict == "remembered":
+        return "**remembered** (tool definitions sent once are enough)"
+    if verdict == "inline":
+        return "**inline** (call imitated in content with tools omitted)"
+    if verdict == "forgotten":
+        return "**forgotten** (plain answer, tools must be resent)"
+    if verdict == "rejected":
+        return "**rejected** (history with tool_calls but no tools array is a 4xx)"
+    return f"**{verdict}**"
+
+
+def _tmem_summary_line(tmem: dict) -> str:
+    """One-line verdict for the console and the report."""
+    verdict = tmem.get("verdict")
+    if verdict == "remembered":
+        return "turn 2 with no tools array still returns a structured tool_call"
+    if verdict == "inline":
+        return ("turn 2 with no tools array answers in plain text but embeds a "
+                "call-shaped blob in the content")
+    if verdict == "forgotten":
+        return "turn 2 with no tools array answers in plain text, no call"
+    if verdict == "rejected":
+        return ("the endpoint refuses the turn-2 request outright when the "
+                "history carries tool_calls but no tools array is sent")
+    return "no tool-memory answer"
+
+
+def _tmem_run_leg(client, label: str, messages: list[dict],
+                  tools: list[dict] | None, tool_choice="auto") -> dict:
+    """One TMEM leg: send, classify the reply, save the probe transcript."""
+    entry: dict = {"accepted": False, "structured_call": None,
+                   "inline_call": False, "error": None,
+                   "content_excerpt": None, "tools_sent": tools is not None}
+    try:
+        resp = chat(client, messages, tools=tools, tool_choice=tool_choice)
+    except Exception as e:
+        entry["error"] = str(e)[:500]
+        print(f"[tmem:{label}] rejected/failed -- {entry['error']}")
+        return entry
+    entry["accepted"] = True
+    _save_probe(f"tmem_{label}", messages, resp, tools=tools)
+    call = _tmem_tool_call(resp)
+    if call:
+        entry["structured_call"] = call
+    else:
+        content = resp.choices[0].message.content or ""
+        entry["content_excerpt"] = content[:300]
+        inline = _tmem_inline_call(resp)
+        entry["inline_call"] = inline
+    print(f"[tmem:{label}] structured_call={bool(call)} "
+          f"inline={bool(entry['inline_call'])}")
+    return entry
+
+
+def tool_memory_test_round(client: openai.OpenAI) -> dict:
+    """Can the tool definitions be sent once and remembered on later turns?"""
+    section("TMEM test -- tool definitions sent once, remembered next turn?")
+    print("\nSeed turn 1 offers one tool and must produce a structured call. Turn 2")
+    print("replays that history but omits the tools field: a structured call back")
+    print("means the definitions are remembered; plain text means they are not.\n")
+
+    seed_messages = [
+        {"role": "system", "content": "You are a helpful assistant with tool access."},
+        {"role": "user",   "content": _TMEM_SEED_PROMPT},
+    ]
+    seed = _tmem_run_leg(client, "seed", seed_messages, _TMEM_TOOL)
+    if not seed["accepted"] or not seed["structured_call"]:
+        # One retry with tool_choice required: some models answer in prose the
+        # first time even with the schema in front of them.
+        seed2 = _tmem_run_leg(client, "seed_required", seed_messages, _TMEM_TOOL,
+                              tool_choice="required")
+        if seed2["accepted"] and seed2["structured_call"]:
+            seed = seed2
+        else:
+            error = seed.get("error") or seed2.get("error") or \
+                "neither seed attempt produced a structured tool_call"
+            print(f"\nTMEM summary: error -- {error}")
+            return {"verdict": "error", "legs": {"seed": seed, "seed_retry": seed2},
+                    "error": error}
+
+    seed_call = seed["structured_call"]
+    history = list(seed_messages) + [
+        {"role": "assistant", "content": None,
+         "tool_calls": [{
+             "id": "tmem_seed_call", "type": "function",
+             "function": {"name": seed_call["name"],
+                          "arguments": json.dumps(seed_call["arguments"])},
+         }]},
+        {"role": "tool", "tool_call_id": "tmem_seed_call",
+         "content": "status=delivered, last_scan=Berlin DE hub 06:12, "
+                    "eta=<already delivered>"},
+        {"role": "user", "content": _TMEM_MEMORY_PROMPT},
+    ]
+    memory  = _tmem_run_leg(client, "memory", history, None)
+    control = _tmem_run_leg(client, "control", history, _TMEM_TOOL)
+
+    result = {"legs": {"seed": seed, "memory": memory, "control": control}}
+    result["verdict"] = _tmem_verdict(memory, control)
+    print("\nTMEM summary: " + _tmem_summary_line(result))
+    return result
+
+
 # -- deferred tool loading test (TDEF) -----------------------------------------
 #
 # "Deferred tool loading" keeps a tool's parameter schema out of the prompt
@@ -4303,6 +4535,15 @@ def render_markdown_report(output: dict) -> str:
         lines.append(f"| `TDEF` | *({_md_escape(tdef_test['error'])})* |")
     else:
         lines.append("| `TDEF` | *(not run — rerun without `--no-tdef-test`)* |")
+    tmem_test = output.get("tmem_test")
+    if _capability_absent(output, "tmem_test"):
+        lines.append(f"| `TMEM` | *({_NO_DATA_NOTE})* |")
+    elif tmem_test and "error" not in tmem_test:
+        lines.append(f"| `TMEM` | {_md_escape(_tmem_cell(tmem_test))} |")
+    elif tmem_test and tmem_test.get("error"):
+        lines.append(f"| `TMEM` | *({_md_escape(tmem_test['error'])})* |")
+    else:
+        lines.append("| `TMEM` | *(not run — rerun without `--no-tmem-test`)* |")
     lines.append("")
 
     ctx = output.get("context_window")
@@ -4436,6 +4677,58 @@ def render_markdown_report(output: dict) -> str:
         lines.append("## Deferred tool loading (`TDEF`)")
         lines.append("")
         lines.append(f"Error: {tdef_test['error']}")
+        lines.append("")
+
+    if _capability_absent(output, "tmem_test"):
+        _append_no_data_section(lines, "## Tool-definition memory (`TMEM`)")
+    elif tmem_test and "error" not in tmem_test:
+        lines.append("## Tool-definition memory (`TMEM`)")
+        lines.append("")
+        lines.append(f"**{tmem_test.get('verdict', 'n/a')}** — "
+                     + _tmem_summary_line(tmem_test) + ".")
+        lines.append("")
+        lines.append("Every turn of a Chat-Completions agent normally resends the")
+        lines.append("whole `tools` array. This round asks whether the definitions")
+        lines.append("sent once are remembered: turn 1 offers one tool and produces a")
+        lines.append("structured call; turn 2 replays that history (assistant")
+        lines.append("`tool_calls` plus the `tool` result) with no `tools` field at")
+        lines.append("all, and asks a second question answerable only through the")
+        lines.append("same tool. A control leg resends `tools` on the identical")
+        lines.append("messages to prove the task itself is answerable.")
+        lines.append("")
+        legs = tmem_test.get("legs") or {}
+        lines.append("| Leg | Tools sent | Result | Notes |")
+        lines.append("|---|---|---|---|")
+        for name in ("seed", "seed_retry", "memory", "control"):
+            leg = legs.get(name)
+            if leg is None:
+                continue
+            if not leg.get("accepted"):
+                result = "rejected"
+                note = leg.get("error") or ""
+            elif leg.get("structured_call"):
+                result = "structured tool_call"
+                note = f"`{leg['structured_call']['name']}`"
+            elif leg.get("inline_call"):
+                result = "inline call in content"
+                note = f"`{leg['inline_call'].get('name')}` ({leg['inline_call'].get('style')}) — " \
+                       + _md_escape(leg.get("content_excerpt") or "")
+            else:
+                result = "plain text"
+                note = _md_escape(leg.get("content_excerpt") or "")
+            lines.append(f"| {name} | {'yes' if leg.get('tools_sent') else 'no'} | "
+                         f"{result} | {note} |")
+        lines.append("")
+        lines.append("`remembered` means the definitions sent once are enough;")
+        lines.append("`inline` means the model imitates a call in plain text with no")
+        lines.append("structured channel; `forgotten` means a plain answer with no call;")
+        lines.append("`rejected` means the endpoint refused the tool_calls-carrying")
+        lines.append("history outright.")
+        lines.append("")
+    elif tmem_test and tmem_test.get("error"):
+        lines.append("## Tool-definition memory (`TMEM`)")
+        lines.append("")
+        lines.append(f"Error: {tmem_test['error']}")
         lines.append("")
 
     lines.append("## Format detection & call delivery (`TCALL`)")
@@ -5082,6 +5375,19 @@ def _find_missing_capabilities(output: dict) -> list[str]:
     elif cache_ttl_test.get("error"):
         problems.append(f"`CACH` test failed to run: {cache_ttl_test['error']}")
 
+    tmem_test = output.get("tmem_test")
+    if _capability_absent(output, "tmem_test"):
+        problems.append(f"`TMEM`: {_NO_DATA_NOTE}.")
+    elif tmem_test is None:
+        problems.append("`TMEM` capability not tested (rerun without --no-tmem-test).")
+    elif tmem_test.get("error"):
+        problems.append(f"`TMEM` test failed to run: {tmem_test['error']}")
+    elif tmem_test.get("verdict") not in ("remembered",):
+        # A negative TMEM verdict is a finding about the endpoint, not a probe
+        # failure; only flag it when it is not a clean negative.
+        if tmem_test.get("verdict") == "error":
+            problems.append("`TMEM` round could not measure (seed or control leg failed).")
+
     return problems
 
 
@@ -5210,6 +5516,29 @@ def main():
         print(f"\nReport written to {out_path} and {md_path}")
         return
 
+    if args.tmem_only:
+        if not Path(out_path).exists():
+            sys.exit(f"Cannot run --tmem-only: {out_path} does not exist. "
+                     "Run the full probe first.")
+        _init_probe_dir(safe_model)
+        with open(out_path) as f:
+            output = json.load(f)
+        if args.script:
+            client = ScriptClient(args.script)
+        else:
+            api_key = get_api_key(args.key_name)
+            client  = make_client(api_key)
+        print(f"Target: {ENDPOINT}")
+        print(f"Model:  {MODEL}")
+        output["tmem_test"] = tool_memory_test_round(client)
+        md_path = _capabilities_md_path(out_path)
+        with open(out_path, "w") as f:
+            json.dump(output, f, indent=2)
+        with open(md_path, "w") as f:
+            f.write(render_markdown_report(output))
+        print(f"\nReport written to {out_path} and {md_path}")
+        return
+
     if args.tdef_only:
         if Path(out_path).exists():
             with open(out_path) as f:
@@ -5303,6 +5632,7 @@ def main():
         "cors_test":            None,
         "transport_test":       None,
         "tdef_test":            None,
+        "tmem_test":            None,
     }
 
     md_path = _capabilities_md_path(out_path)
@@ -5550,6 +5880,17 @@ def main():
         except Exception as e:
             output["transport_test"] = {"error": str(e)}
             print(f"\nERROR in transport test round: {e}")
+
+    if args.tmem_test:
+        try:
+            output["tmem_test"] = tool_memory_test_round(client)
+        except Exception as e:
+            if _keep_previous_result(e, previous, "tmem_test"):
+                output["tmem_test"] = previous["tmem_test"]
+                print(f"\nERROR in TMEM test round (429): {e} -- keeping previous run's result")
+            else:
+                output["tmem_test"] = {"error": str(e)}
+                print(f"\nERROR in TMEM test round: {e}")
 
     if args.tdef_test:
         try:
