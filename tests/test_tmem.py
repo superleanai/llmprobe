@@ -58,11 +58,15 @@ class _ScriptedClient:
 # -- verdict -------------------------------------------------------------------
 
 def test_structured_call_without_tools_is_remembered():
-    client = _ScriptedClient([
-        _completion(_tool_call_msg("package_tracker_lookup",
+    client = _ScriptedClient([_completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-4471-A"})),
+        
         _completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-9902-C"})),
+        
+        _completion(_tool_call_msg("package_tracker_lookup",
+                                   {"tracking_number": "TRK-9902-C"})),
+        
         _completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-9902-C"})),
     ])
@@ -73,16 +77,22 @@ def test_structured_call_without_tools_is_remembered():
     memory_req = client.requests[1]
     assert memory_req["messages"][-1]["content"] == pi._TMEM_MEMORY_PROMPT
     assert not memory_req.get("tools")
-    # the control leg resent them
-    assert client.requests[2].get("tools") == pi._TMEM_TOOL
+    # the control leg (request 3) resent them; the stub leg (request 2) sent only the name
+    assert client.requests[3].get("tools") == pi._TMEM_TOOL
+    stub_tools = client.requests[2]["tools"]
+    assert stub_tools and "parameters" not in stub_tools[0]["function"]
 
 
 def test_plain_text_without_tools_is_forgotten():
-    client = _ScriptedClient([
-        _completion(_tool_call_msg("package_tracker_lookup",
+    client = _ScriptedClient([_completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-4471-A"})),
+        
         _completion({"role": "assistant",
                      "content": "I cannot look that up without a tool."}),
+        
+        _completion({"role": "assistant",
+                     "content": "I cannot look that up without a tool."}),
+        
         _completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-9902-C"})),
     ])
@@ -109,12 +119,17 @@ def test_4xx_on_the_toolless_history_is_rejected():
 
 
 def test_call_imitated_in_content_is_inline():
-    client = _ScriptedClient([
-        _completion(_tool_call_msg("package_tracker_lookup",
+    client = _ScriptedClient([_completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-4471-A"})),
+        
         _completion({"role": "assistant",
                      "content": '<tool_call>{"name": "package_tracker_lookup", '
                                 '"arguments": {"tracking_number": "TRK-9902-C"}}</tool_call>'}),
+        
+        _completion({"role": "assistant",
+                     "content": '<tool_call>{"name": "package_tracker_lookup", '
+                                '"arguments": {"tracking_number": "TRK-9902-C"}}</tool_call>'}),
+        
         _completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-9902-C"})),
     ])
@@ -128,13 +143,19 @@ def test_call_imitated_in_content_is_inline():
 
 def test_private_markup_invoke_is_still_an_inline_call():
     """DeepSeek answers with its internal DSML envelope when tools are omitted."""
-    client = _ScriptedClient([
-        _completion(_tool_call_msg("package_tracker_lookup",
+    client = _ScriptedClient([_completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-4471-A"})),
+        
         _completion({"role": "assistant",
                      "content": '<｜DSML｜ calls>\n<｜DSML｜ invoke name='
                                 '"package_tracker_lookup">\n</｜DSML｜ invoke>\n'
                                 '</｜DSML｜ calls>'}),
+        
+        _completion({"role": "assistant",
+                     "content": '<｜DSML｜ calls>\n<｜DSML｜ invoke name='
+                                '"package_tracker_lookup">\n</｜DSML｜ invoke>\n'
+                                '</｜DSML｜ calls>'}),
+        
         _completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-9902-C"})),
     ])
@@ -147,10 +168,13 @@ def test_private_markup_invoke_is_still_an_inline_call():
 
 
 def test_failing_control_leg_is_an_error_not_a_memory_verdict():
-    client = _ScriptedClient([
-        _completion(_tool_call_msg("package_tracker_lookup",
+    client = _ScriptedClient([_completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-4471-A"})),
+        
         _completion({"role": "assistant", "content": "no call"}),
+        
+        _completion({"role": "assistant", "content": "no call"}),
+        
         _completion({"role": "assistant", "content": "no call either"}),
     ])
     result = pi.tool_memory_test_round(client)
@@ -174,11 +198,15 @@ def test_seed_failure_after_retry_is_reported_as_error():
 
 
 def test_history_replays_the_seed_call_verbatim():
-    client = _ScriptedClient([
-        _completion(_tool_call_msg("package_tracker_lookup",
+    client = _ScriptedClient([_completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-4471-A"})),
+        
         _completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-9902-C"})),
+        
+        _completion(_tool_call_msg("package_tracker_lookup",
+                                   {"tracking_number": "TRK-9902-C"})),
+        
         _completion(_tool_call_msg("package_tracker_lookup",
                                    {"tracking_number": "TRK-9902-C"})),
     ])

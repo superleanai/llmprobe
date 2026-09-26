@@ -121,6 +121,7 @@ messages to prove the task itself is answerable.
 |---|---|---|---|
 | seed | yes | structured tool_call | `package_tracker_lookup` |
 | memory | no | inline call in content | `package_tracker_lookup` (invoke-xml) — <｜｜DSML｜｜ calls> <｜｜DSML｜｜ invoke name="package_tracker_lookup"> <｜｜DSML｜｜ parameter name="tracking_number" string="true">TRK-9902-C</｜｜DSML｜｜ parameter> </｜｜DSML｜｜ invoke> </｜｜DSML｜｜ calls> |
+| stub | yes | structured tool_call | `package_tracker_lookup` |
 | control | yes | structured tool_call | `package_tracker_lookup` |
 
 `remembered` means the definitions sent once are enough;
@@ -128,6 +129,11 @@ messages to prove the task itself is answerable.
 structured channel; `forgotten` means a plain answer with no call;
 `rejected` means the endpoint refused the tool_calls-carrying
 history outright.
+
+**Stub round:** with only the tool *name* resent (no
+description, no parameters), the model still filled the turn-1
+parameter names — so full definitions on turn 1 plus bare names
+afterwards is a working token-saving pattern here.
 
 ## Format detection & call delivery (`TCALL`)
 

@@ -3717,9 +3717,24 @@ def tool_memory_test_round(client: openai.OpenAI) -> dict:
         {"role": "user", "content": _TMEM_MEMORY_PROMPT},
     ]
     memory  = _tmem_run_leg(client, "memory", history, None)
+    # Stub leg: resend only the tool *name* (no description, no parameters).
+    # If the model still fills the turn-1 parameter names and values, the
+    # definitions really can be sent once and stubbed afterwards -- a real
+    # token saving on long agentic conversations.
+    stub_tool = [{"type": "function",
+                  "function": {"name": _TMEM_TOOL[0]["function"]["name"]}}]
+    stub = _tmem_run_leg(client, "stub", history, stub_tool)
     control = _tmem_run_leg(client, "control", history, _TMEM_TOOL)
 
-    result = {"legs": {"seed": seed, "memory": memory, "control": control}}
+    result = {"legs": {"seed": seed, "memory": memory, "stub": stub,
+                       "control": control}}
+    call = stub.get("structured_call") if stub.get("accepted") else None
+    if call and call.get("arguments"):
+        result["stub_remembers_parameters"] = True
+    elif stub.get("accepted") and stub.get("structured_call"):
+        result["stub_remembers_parameters"] = False
+    else:
+        result["stub_remembers_parameters"] = None
     result["verdict"] = _tmem_verdict(memory, control)
     print("\nTMEM summary: " + _tmem_summary_line(result))
     return result
@@ -4699,7 +4714,7 @@ def render_markdown_report(output: dict) -> str:
         legs = tmem_test.get("legs") or {}
         lines.append("| Leg | Tools sent | Result | Notes |")
         lines.append("|---|---|---|---|")
-        for name in ("seed", "seed_retry", "memory", "control"):
+        for name in ("seed", "seed_retry", "memory", "stub", "control"):
             leg = legs.get(name)
             if leg is None:
                 continue
@@ -4724,6 +4739,16 @@ def render_markdown_report(output: dict) -> str:
         lines.append("structured channel; `forgotten` means a plain answer with no call;")
         lines.append("`rejected` means the endpoint refused the tool_calls-carrying")
         lines.append("history outright.")
+        stub_ok = tmem_test.get("stub_remembers_parameters")
+        if stub_ok is True:
+            lines.append("\n**Stub round:** with only the tool *name* resent (no")
+            lines.append("description, no parameters), the model still filled the turn-1")
+            lines.append("parameter names — so full definitions on turn 1 plus bare names")
+            lines.append("afterwards is a working token-saving pattern here.")
+        elif stub_ok is False:
+            lines.append("\n**Stub round:** with only the tool name resent, the call came")
+            lines.append("back with empty arguments — the parameter semantics are not")
+            lines.append("remembered, and stubbing the definitions breaks the call.")
         lines.append("")
     elif tmem_test and tmem_test.get("error"):
         lines.append("## Tool-definition memory (`TMEM`)")

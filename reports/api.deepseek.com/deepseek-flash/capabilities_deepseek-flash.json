@@ -881,6 +881,19 @@
         "content_excerpt": "<\uff5c\uff5cDSML\uff5c\uff5c calls>\n<\uff5c\uff5cDSML\uff5c\uff5c invoke name=\"package_tracker_lookup\">\n<\uff5c\uff5cDSML\uff5c\uff5c parameter name=\"tracking_number\" string=\"true\">TRK-9902-C</\uff5c\uff5cDSML\uff5c\uff5c parameter>\n</\uff5c\uff5cDSML\uff5c\uff5c invoke>\n</\uff5c\uff5cDSML\uff5c\uff5c calls>",
         "tools_sent": false
       },
+      "stub": {
+        "accepted": true,
+        "structured_call": {
+          "name": "package_tracker_lookup",
+          "arguments": {
+            "tracking_number": "TRK-9902-C"
+          }
+        },
+        "inline_call": false,
+        "error": null,
+        "content_excerpt": null,
+        "tools_sent": true
+      },
       "control": {
         "accepted": true,
         "structured_call": {
@@ -895,6 +908,7 @@
         "tools_sent": true
       }
     },
+    "stub_remembers_parameters": true,
     "verdict": "inline"
   }
 }
