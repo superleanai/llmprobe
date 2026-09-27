@@ -23,7 +23,7 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `STRM` | *(no data, please rerun the probing)* |
 | `REASN` | *(no data, please rerun the probing)* |
 | `AKDEF` | *(no data, please rerun the probing)* |
-| `CACH` | *(no data, please rerun the probing)* |
+| `CACH` | TTL between 64.0 and 72.0 min |
 | `TSEL` | *(no data, please rerun the probing)* |
 | `CORS` | preflight or response blocks browser-direct access |
 | `IPV6` | AAAA published; untested (probe host has no IPv6 route) |
@@ -318,9 +318,30 @@ Perform the 'glob' operation.
 
 ## Prompt-cache TTL measurement (`CACH`)
 
-*(no data, please rerun the probing)*
+Empirical prompt-cache TTL, found in two phases: an exponential search doubles the wait after each re-send of the same fixed prefix until a cache miss appears, bracketing the TTL; a binary search then re-primes the cache for each probed midpoint (elapsed time cannot run backwards within one prime) to narrow that bracket. WARM means the provider reported most prompt tokens as cached; COLD means the cache entry had expired. An immediate (0-delay) re-send first proves the prefix is cacheable at all, and on load-balanced endpoints (OpenRouter) the upstream that answered the prime call is pinned for every re-send, since a different upstream has a different cache. A TTL has no right or wrong value — this section is informational, not pass/fail.
 
-`CACH` is an opt-in measurement: rerun the probe with `--cache-ttl-test` to collect it.
+- **Measured TTL: between 3840.0s and 4320s** (midpoint estimate 68.0 min)
+
+| Sample | Prompt tokens | Cached tokens | Latency (s) | Provider | Verdict |
+|---|---|---|---|---|---|
+| prime | 2083 | 0 | 2.235 | — | prime |
+| confirm_0s | 2086 | 2048 | 2.191 | — | WARM (no delay) |
+| expo_30s | 2086 | 2048 | 2.14 | — | WARM |
+| expo_60s | 2086 | 2048 | 1.886 | — | WARM |
+| expo_120s | 2086 | 2048 | 2.787 | — | WARM |
+| expo_240s | 2086 | 2048 | 2.453 | — | WARM |
+| expo_480s | 2086 | 2048 | 2.474 | — | WARM |
+| expo_960s | 2087 | 2048 | 2.173 | — | WARM |
+| expo_1920s | 2087 | 2048 | 2.064 | — | WARM |
+| expo_3840s | 2088 | 2048 | 2.704 | — | WARM |
+| expo_7680s | 2088 | 0 | 2.537 | — | COLD |
+| bisect_1_prime | 2087 | 2048 | 1.711 | — | WARM |
+| bisect_1_5760s | 2091 | 0 | 1.942 | — | COLD |
+| bisect_2_prime | 2087 | 2048 | 1.788 | — | WARM |
+| bisect_2_4800s | 2090 | 0 | 2.171 | — | COLD |
+| bisect_3_prime | 2087 | 2048 | 2.214 | — | WARM |
+| bisect_3_4320s | 2091 | 0 | 2.86 | — | COLD |
+| bisect_4_prime | 2087 | 2048 | 7.443 | — | WARM |
 
 ## Missing capabilities
 

@@ -659,5 +659,145 @@
     },
     "stub_remembers_parameters": false,
     "verdict": "forgotten"
+  },
+  "cache_ttl_test": {
+    "samples": {
+      "prime": {
+        "prompt_tokens": 2083,
+        "completion_tokens": 67,
+        "cached_tokens": 0,
+        "latency_seconds": 2.235,
+        "provider": null
+      },
+      "confirm_0s": {
+        "prompt_tokens": 2086,
+        "completion_tokens": 64,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.191,
+        "provider": null
+      },
+      "expo_30s": {
+        "prompt_tokens": 2086,
+        "completion_tokens": 67,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.14,
+        "provider": null
+      },
+      "expo_60s": {
+        "prompt_tokens": 2086,
+        "completion_tokens": 40,
+        "cached_tokens": 2048,
+        "latency_seconds": 1.886,
+        "provider": null
+      },
+      "expo_120s": {
+        "prompt_tokens": 2086,
+        "completion_tokens": 42,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.787,
+        "provider": null
+      },
+      "expo_240s": {
+        "prompt_tokens": 2086,
+        "completion_tokens": 43,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.453,
+        "provider": null
+      },
+      "expo_480s": {
+        "prompt_tokens": 2086,
+        "completion_tokens": 46,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.474,
+        "provider": null
+      },
+      "expo_960s": {
+        "prompt_tokens": 2087,
+        "completion_tokens": 43,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.173,
+        "provider": null
+      },
+      "expo_1920s": {
+        "prompt_tokens": 2087,
+        "completion_tokens": 45,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.064,
+        "provider": null
+      },
+      "expo_3840s": {
+        "prompt_tokens": 2088,
+        "completion_tokens": 61,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.704,
+        "provider": null
+      },
+      "expo_7680s": {
+        "prompt_tokens": 2088,
+        "completion_tokens": 86,
+        "cached_tokens": 0,
+        "latency_seconds": 2.537,
+        "provider": null
+      },
+      "bisect_1_prime": {
+        "prompt_tokens": 2087,
+        "completion_tokens": 50,
+        "cached_tokens": 2048,
+        "latency_seconds": 1.711,
+        "provider": null
+      },
+      "bisect_1_5760s": {
+        "prompt_tokens": 2091,
+        "completion_tokens": 44,
+        "cached_tokens": 0,
+        "latency_seconds": 1.942,
+        "provider": null
+      },
+      "bisect_2_prime": {
+        "prompt_tokens": 2087,
+        "completion_tokens": 43,
+        "cached_tokens": 2048,
+        "latency_seconds": 1.788,
+        "provider": null
+      },
+      "bisect_2_4800s": {
+        "prompt_tokens": 2090,
+        "completion_tokens": 88,
+        "cached_tokens": 0,
+        "latency_seconds": 2.171,
+        "provider": null
+      },
+      "bisect_3_prime": {
+        "prompt_tokens": 2087,
+        "completion_tokens": 79,
+        "cached_tokens": 2048,
+        "latency_seconds": 2.214,
+        "provider": null
+      },
+      "bisect_3_4320s": {
+        "prompt_tokens": 2091,
+        "completion_tokens": 95,
+        "cached_tokens": 0,
+        "latency_seconds": 2.86,
+        "provider": null
+      },
+      "bisect_4_prime": {
+        "prompt_tokens": 2087,
+        "completion_tokens": 41,
+        "cached_tokens": 2048,
+        "latency_seconds": 7.443,
+        "provider": null
+      }
+    },
+    "cache_observed": true,
+    "ttl_min_seconds": 3840.0,
+    "ttl_max_seconds": 4320,
+    "ttl_min_minutes": 64.0,
+    "ttl_max_minutes": 72.0,
+    "search_strategy": "exponential+bisection",
+    "provider": null,
+    "provider_pinned": null,
+    "measured_ttl_seconds": 4080.0,
+    "measured_ttl_minutes": 68.0
   }
 }
