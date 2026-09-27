@@ -2447,11 +2447,18 @@ def agentknit_default_tools_test_round(client: openai.OpenAI) -> dict:
 # itself extend the entry it is testing: several providers document prompt
 # caches as an idle timeout that resets on every hit, so polling a single
 # entry risks measuring "how long does it survive if kept alive by our own
-# polling" instead of the TTL. Because every checkpoint's prime lands on the
-# same forward-moving clock, this costs one wait per checkpoint on a single
-# timeline -- no re-priming a shrinking bracket, no repeated full-length
-# waits -- so total wall time is close to the TTL itself, the minimum
-# possible (you cannot know a TTL faster than waiting for it to expire once).
+# polling" instead of the TTL.
+#
+# Generations are primed in small batches (a few seconds each, back-to-back,
+# *before* any waiting starts), so checking generation i of a batch at i*tick
+# seconds since *its own* prime lands i*tick seconds after the batch started
+# -- one wait per tick on a shared clock. A fresh batch is only primed if the
+# whole current one stays warm. (Priming lazily, one generation right before
+# its own wait, would make the delay-since-its-own-prime keep growing while
+# generations are primed sequentially -- cumulative wall time would become
+# the *sum* of every checkpoint tried so far instead of just the largest
+# one.) Total wall time is close to the TTL itself, the minimum possible: no
+# method can know a TTL faster than waiting for it to expire once.
 #
 # The result is informational rather than pass/fail: a TTL has no right or
 # wrong value. It only fails when the endpoint never reports cached tokens at
@@ -2462,6 +2469,7 @@ _CACH_WARM_FRACTION  = 0.5      # cached >= fraction of prompt tokens -> warm
 _CACH_WARM_MIN       = 500      # absolute floor: ignore trivial sub-prefix matches
 _CACH_TICK_SECONDS   = 300      # checkpoint spacing (5 min): resolution of the TTL bracket
 _CACH_MAX_SECONDS    = 4 * 3600 # ceiling: report a lower bound past this
+_CACH_BATCH_SIZE     = 6        # generations primed together per batch (30 min of coverage)
 
 
 class _CachChatError(Exception):
@@ -2639,38 +2647,42 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
                 "error": "no cache reuse on an immediate re-send; no TTL measurable",
                 **result_provider}
 
-    def _check_checkpoint(generation: int, checkpoint: float) -> tuple[bool, dict] | dict:
-        """Prime a fresh prefix for this checkpoint and, after waiting exactly
-        `checkpoint` seconds since that prime, check it exactly once. Returns
-        (warm, sample) on success, or an error/mismatch result dict."""
+    def _prime_generation(generation: int) -> dict:
+        """Prime one fresh, dedicated prefix. Returns {'prefix', 'prime_time'} on
+        success, or an error/mismatch result dict."""
         gen_prefix = _cach_build_prefix(generation)
-        gen_prime_label = f"gen{generation}_prime"
+        label = f"gen{generation}_prime"
         try:
-            gen_prime = _one_call(gen_prime_label, gen_prefix, pin_provider=pinned_provider)
+            gen_prime = _one_call(label, gen_prefix, pin_provider=pinned_provider)
         except _CachChatError as e:
-            print(f"[checkpoint {checkpoint:.0f}s] re-prime refused -- {e}")
-            return {"error": f"prime for checkpoint {checkpoint:.0f}s failed: {str(e)[:500]}",
+            print(f"[prime gen{generation}] endpoint refused the bare probe call -- {e}")
+            return {"error": f"prime for generation {generation} failed: {str(e)[:500]}",
                     "samples": samples, **result_provider}
         served_by = gen_prime["sample"].get("provider")
         if pinned_provider and served_by not in (None, pinned_provider):
             return _mismatch_result(served_by)
-        samples[gen_prime_label] = gen_prime["sample"]
+        samples[label] = gen_prime["sample"]
         if _PROBE_DIR is not None:
-            _save_probe(f"cache_ttl_{gen_prime_label}", gen_prime["messages"], gen_prime["resp"])
-        gen_prime_time = time.monotonic()
+            _save_probe(f"cache_ttl_{label}", gen_prime["messages"], gen_prime["resp"])
+        return {"prefix": gen_prefix, "prime_time": time.monotonic()}
 
-        wait_needed = checkpoint - (time.monotonic() - gen_prime_time)
+    def _check_generation(generation: int, prefix: str, prime_time: float,
+                          age_seconds: float) -> tuple[bool, dict] | dict:
+        """Wait until exactly `age_seconds` have elapsed since `prime_time`, then
+        check this generation exactly once. Returns (warm, sample), or an
+        error/mismatch result dict."""
+        wait_needed = age_seconds - (time.monotonic() - prime_time)
         if wait_needed > 0:
-            print(f"[checkpoint {checkpoint:.0f}s] waiting {wait_needed:.0f}s since "
+            print(f"[checkpoint {age_seconds:.0f}s] waiting {wait_needed:.0f}s since "
                   f"generation {generation}'s prime...")
             time.sleep(wait_needed)
-        label = f"gen{generation}_check_{checkpoint:.0f}s"
+        label = f"gen{generation}_check_{age_seconds:.0f}s"
         try:
-            run = _one_call(label, gen_prefix, pin_provider=pinned_provider)
+            run = _one_call(label, prefix, pin_provider=pinned_provider)
         except _CachChatError as e:
-            print(f"[checkpoint {checkpoint:.0f}s] endpoint refused the bare probe call -- {e}")
-            return {"error": f"check at checkpoint {checkpoint:.0f}s failed: {str(e)[:500]}",
-                    "samples": samples, **result_provider}
+            print(f"[checkpoint {age_seconds:.0f}s] endpoint refused the bare probe call -- {e}")
+            return {"error": f"check of generation {generation} at {age_seconds:.0f}s "
+                             f"failed: {str(e)[:500]}", "samples": samples, **result_provider}
         sample = run["sample"]
         samples[label] = sample
         if _PROBE_DIR is not None:
@@ -2679,7 +2691,7 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
         cached = sample["cached_tokens"]
         served_by = sample.get("provider")
         warm = _is_warm(cached, prompt)
-        print(f"[checkpoint {checkpoint:.0f}s] prompt_tokens={prompt} cached={cached} "
+        print(f"[checkpoint {age_seconds:.0f}s] prompt_tokens={prompt} cached={cached} "
               f"provider={served_by or '?'} -> {'WARM' if warm else 'COLD'}")
         if pinned_provider and served_by not in (None, pinned_provider):
             return _mismatch_result(served_by)
@@ -2687,28 +2699,80 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
             return _no_cache_result()
         return warm, sample
 
-    # -- Single forward pass: one dedicated prefix per checkpoint -------------
-    # Every checkpoint is a fresh entry touched exactly twice (its own prime,
+    # -- Single forward pass, refilled in batches ------------------------------
+    # Every generation is a fresh entry touched exactly twice (its own prime,
     # then its own single check), so no checkpoint's confirmation can extend
-    # the entry it is testing. Checkpoints land on one shared forward clock
-    # (checkpoint = generation * tick), so this costs one wait per tick on a
-    # single timeline, not a repeated full-length wait per candidate.
+    # the entry it is testing. Within a batch, every generation is primed
+    # back-to-back (a few seconds each) *before* any waiting starts, so
+    # checking generation i of the batch at i*tick seconds since *its own*
+    # prime lands i*tick seconds after the batch started -- one wait per tick
+    # on a shared clock, not a repeated full-length wait per candidate (that
+    # was the bug: priming each generation lazily, right before its own wait,
+    # made the delay-since-its-own-prime keep growing while generations were
+    # primed sequentially, so cumulative wall time was the *sum* of every
+    # checkpoint tried so far instead of just the largest one). A fresh batch
+    # is only primed if the whole current one stays warm.
     lo = 0.0  # confirm_0s already proved warm at ~0s
     hi: float | None = None
-    generation = 1
-    checkpoint = float(_CACH_TICK_SECONDS)
-    while checkpoint <= _CACH_MAX_SECONDS:
-        outcome = _check_checkpoint(generation, checkpoint)
-        if isinstance(outcome, dict):
-            return outcome
-        warm, _sample = outcome
-        if warm:
-            lo = checkpoint
-            generation += 1
-            checkpoint += _CACH_TICK_SECONDS
+    confirmation: dict | None = None
+    next_generation = 1
+    while hi is None and lo < _CACH_MAX_SECONDS:
+        remaining_ticks = int((_CACH_MAX_SECONDS - lo) // _CACH_TICK_SECONDS)
+        batch_size = min(_CACH_BATCH_SIZE, max(remaining_ticks, 1))
+        batch = list(range(next_generation, next_generation + batch_size))
+        primed: dict[int, dict] = {}
+        for g in batch:
+            info = _prime_generation(g)
+            if "prefix" not in info:
+                return info
+            primed[g] = info
+
+        cold_at: int | None = None  # 1-based index within the batch
+        for i, g in enumerate(batch, start=1):
+            outcome = _check_generation(g, primed[g]["prefix"], primed[g]["prime_time"],
+                                        i * _CACH_TICK_SECONDS)
+            if isinstance(outcome, dict):
+                return outcome
+            warm, _sample = outcome
+            if not warm:
+                cold_at = i
+                break
+
+        if cold_at is None:
+            # the whole batch stayed warm -- move on to a fresh batch
+            lo += batch_size * _CACH_TICK_SECONDS
+            next_generation = batch[-1] + 1
+            continue
+
+        hi = lo + cold_at * _CACH_TICK_SECONDS
+        lo = hi - _CACH_TICK_SECONDS
+
+        # One more checkpoint, one tick past the first cold one: confirms the
+        # transition is a real, stable TTL rather than a one-off fluke (a
+        # cache eviction from memory pressure, a transient error, ...).
+        if cold_at < len(batch):
+            cg = batch[cold_at]  # already primed as part of this batch
+            confirm_outcome = _check_generation(cg, primed[cg]["prefix"], primed[cg]["prime_time"],
+                                                (cold_at + 1) * _CACH_TICK_SECONDS)
         else:
-            hi = checkpoint
-            break
+            cg = batch[-1] + 1
+            confirm_info = _prime_generation(cg)
+            confirm_outcome = (confirm_info if "prefix" not in confirm_info else
+                              _check_generation(cg, confirm_info["prefix"],
+                                                confirm_info["prime_time"], _CACH_TICK_SECONDS))
+        if isinstance(confirm_outcome, tuple):
+            confirm_warm2, confirm_sample2 = confirm_outcome
+            confirmation = {"checkpoint_seconds": hi + _CACH_TICK_SECONDS,
+                            "warm": confirm_warm2, "sample": confirm_sample2}
+            if confirm_warm2:
+                print(f"\n[confirm] generation {cg} was still WARM one tick past the "
+                      f"first cold checkpoint -- the {lo:.0f}-{hi:.0f}s transition may not be stable")
+            else:
+                print(f"\n[confirm] generation {cg} was COLD as expected -- "
+                      f"the {lo:.0f}-{hi:.0f}s transition looks stable")
+        else:
+            print(f"\n[confirm] could not run the follow-up confirmation checkpoint "
+                  f"({confirm_outcome.get('error') or confirm_outcome.get('provider_mismatch')})")
 
     if hi is None:
         # still warm at the ceiling: report a lower bound only
@@ -2723,25 +2787,6 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
         print(f"\nCACH summary: still warm after {lo:.0f}s (ceiling reached) -- "
               f"TTL > {lo:.0f}s (upper bound not reached)")
         return result
-
-    # One more checkpoint, one tick past the first cold one: confirms the
-    # transition is a real, stable TTL rather than a one-off fluke (a cache
-    # eviction from memory pressure, a transient error, ...).
-    confirmation: dict | None = None
-    confirm_outcome = _check_checkpoint(generation + 1, checkpoint + _CACH_TICK_SECONDS)
-    if isinstance(confirm_outcome, tuple):
-        confirm_warm2, confirm_sample2 = confirm_outcome
-        confirmation = {"checkpoint_seconds": checkpoint + _CACH_TICK_SECONDS,
-                        "warm": confirm_warm2, "sample": confirm_sample2}
-        if confirm_warm2:
-            print(f"\n[confirm] generation {generation + 1} was still WARM one tick past the "
-                  f"first cold checkpoint -- the {lo:.0f}-{hi:.0f}s transition may not be stable")
-        else:
-            print(f"\n[confirm] generation {generation + 1} was COLD as expected -- "
-                  f"the {lo:.0f}-{hi:.0f}s transition looks stable")
-    else:
-        print(f"\n[confirm] could not run the follow-up confirmation checkpoint "
-              f"({confirm_outcome.get('error') or confirm_outcome.get('provider_mismatch')})")
 
     result: dict = {
         "samples": samples,
