@@ -206,11 +206,19 @@ dropping them. See `~/bin/copilot-notes.md` for the full writeup.
 
 ## `CACH`
 
-**Capability:** Endpoint prompt-cache TTL, measured empirically. The probe
-primes the cache with a large fixed prefix (~2500 tokens), then re-sends the
-exact same prefix (only a trailing question differs) after increasing delays
-(30s, 120s, 300s, 600s), stopping at the first cold sample. Warmth is judged
-from the provider-reported cached-token count
+**Capability:** Endpoint prompt-cache TTL, measured empirically in two phases.
+The probe primes the cache with a large fixed prefix (~2500 tokens), then:
+
+1. **Exponential search** re-sends the identical prefix at doubling elapsed
+   times since the prime (30s, 60s, 120s, 240s, ...) until the first cold
+   sample, bracketing the TTL between the last warm and first cold checkpoint.
+2. **Binary search** narrows that bracket. Elapsed time cannot run backwards
+   within one prime, so probing a midpoint earlier than the already-elapsed
+   cold checkpoint requires a fresh prime, then waiting exactly that midpoint
+   before the confirming re-send. Stops once the bracket is within 10% of the
+   upper bound (floor 20s) or after 6 rounds.
+
+Warmth is judged from the provider-reported cached-token count
 (`usage.prompt_cache_hit_tokens`, `usage.cached_tokens`,
 `usage.prompt_tokens_details.cached_tokens`, ...): a sample is WARM when at
 least half of its prompt tokens (and at least 500) come back cached.
@@ -307,7 +315,8 @@ Two endpoint-owned sources are tried in order of trust:
   ask-the-user behavior is phrasing-fragile," not "this model never asks."
 - `CACH` is the only capability that is off by default: measuring a TTL
   takes several minutes of real waiting (one prime plus the delay of the
-  first cold rung). Enable it with `--cache-ttl-test`. Unlike every other
+  first cold rung, plus a handful of re-primed bisection rounds to narrow
+  the bracket). Enable it with `--cache-ttl-test`. Unlike every other
   capability it is informational, not pass/fail, so it never appears in the
   "Missing capabilities" section when skipped.
 - `CORS`, `IPV6`, `H2` and `H3` are measured without a model behind them:

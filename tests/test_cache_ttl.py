@@ -47,20 +47,47 @@ def test_cached_tokens_extraction_variants():
     assert pi._cach_cached_tokens(SimpleNamespace(usage=None)) is None
 
 
-def test_ttl_bracketed_between_last_warm_and_first_cold():
+def test_ttl_bracketed_by_exponential_search_then_narrowed_by_bisection():
+    # prime, confirm_0s: warm; expo_30s: warm; expo_60s: cold -> bracket [30,60]
+    # bisection: bracket already <= max(20, 0.1*60)=20? 60-30=30 > 20, so one
+    # round: mid=45, re-prime (warm), then confirm at 45s: cold -> hi=45.
+    # bracket now 45-30=15 <= 20 -> stop.
     responses = [
-        _resp(2600, 0),     # prime
-        _resp(2600, 2500),  # immediate re-send: warm (prefix is cacheable)
-        _resp(2600, 2500),  # delay 30s: warm
-        _resp(2600, 0),     # delay 120s: cold -> stop
+        _resp(2600, 0),      # prime
+        _resp(2600, 2500),   # confirm_0s: warm
+        _resp(2600, 2500),   # expo_30s: warm
+        _resp(2600, 0),      # expo_60s: cold -> hi=60
+        _resp(2600, 2500),   # bisect_1_prime: warm (proves cacheable again)
+        _resp(2600, 0),      # bisect_1_45s: cold -> hi=45
     ]
     with patch.object(pi.time, "sleep", lambda s: None):
         result = pi.cache_ttl_test_round(client=_client(responses))
 
     assert result["cache_observed"] is True
     assert result["ttl_min_seconds"] == 30
-    assert result["ttl_max_seconds"] == 120
-    assert set(result["samples"]) == {"prime", "confirm_0s", "delay_30s", "delay_120s"}
+    assert result["ttl_max_seconds"] == 45
+    assert result["search_strategy"] == "exponential+bisection"
+    assert set(result["samples"]) == {
+        "prime", "confirm_0s", "expo_30s", "expo_60s",
+        "bisect_1_prime", "bisect_1_45s",
+    }
+
+
+def test_bisection_narrows_bracket_starting_from_zero():
+    # expo_30s cold immediately after confirm_0s -> bracket [0,30], width 30
+    # which is > max(20, 0.1*30)=20, so one bisection round narrows further.
+    responses = [
+        _resp(2600, 0),      # prime
+        _resp(2600, 2500),   # confirm_0s: warm
+        _resp(2600, 0),      # expo_30s: cold -> hi=30, lo=0
+        _resp(2600, 2500),   # bisect_1_prime: warm
+        _resp(2600, 2500),   # bisect_1_15s: warm -> lo=15, bracket now 15 <= 20, stop
+    ]
+    with patch.object(pi.time, "sleep", lambda s: None):
+        result = pi.cache_ttl_test_round(client=_client(responses))
+
+    assert result["ttl_min_seconds"] == 15
+    assert result["ttl_max_seconds"] == 30
 
 
 def test_no_cache_reported_is_informational_error():
@@ -87,24 +114,34 @@ def test_no_cache_reuse_on_immediate_resend_reports_no_ttl():
     assert result["provider"] == "SiliconFlow"
 
 
-def test_still_warm_at_longest_delay():
-    responses = [_resp(2600, 0), _resp(2600, 2500)]
-    responses += [_resp(2600, 2500) for _ in pi._CACH_DELAYS_SECONDS]
+def test_still_warm_at_ceiling_reports_lower_bound_only():
+    responses = [_resp(2600, 0), _resp(2600, 2500)]  # prime, confirm_0s
+    n_checkpoints = 0
+    target = pi._CACH_INITIAL_DELAY_SECONDS
+    while target <= pi._CACH_MAX_SECONDS:
+        n_checkpoints += 1
+        target *= pi._CACH_GROWTH_FACTOR
+    responses += [_resp(2600, 2500) for _ in range(n_checkpoints)]
     with patch.object(pi.time, "sleep", lambda s: None):
         result = pi.cache_ttl_test_round(client=_client(responses))
 
     assert result["ttl_max_seconds"] is None
-    assert result["ttl_min_seconds"] == pi._CACH_DELAYS_SECONDS[-1]
     assert result["measured_ttl_seconds"] is None
+    assert result["search_strategy"] == "exponential"
 
 
 def test_provider_is_pinned_on_every_resend():
     """OpenRouter-style load balancing must be neutralised: every re-send carries
     the provider that primed the cache, and the reported provider is recorded."""
     calls: list[dict] = []
-    responses = [_resp(2600, 0, provider="Novita"),
-                 _resp(2600, 2500, provider="Novita")]
-    responses += [_resp(2600, 2500, provider="Novita") for _ in pi._CACH_DELAYS_SECONDS]
+    responses = [
+        _resp(2600, 0, provider="Novita"),    # prime
+        _resp(2600, 2500, provider="Novita"), # confirm_0s: warm
+        _resp(2600, 2500, provider="Novita"), # expo_30s: warm
+        _resp(2600, 0, provider="Novita"),    # expo_60s: cold -> hi=60
+        _resp(2600, 2500, provider="Novita"), # bisect_1_prime
+        _resp(2600, 0, provider="Novita"),    # bisect_1_45s: cold -> hi=45
+    ]
     with patch.object(pi.time, "sleep", lambda s: None):
         result = pi.cache_ttl_test_round(client=_client(responses, calls))
 
@@ -115,14 +152,14 @@ def test_provider_is_pinned_on_every_resend():
     for call in calls[1:]:
         assert call["extra_body"] == {"provider": {"order": ["Novita"],
                                                    "allow_fallbacks": False}}
-    assert result["samples"]["delay_30s"]["provider"] == "Novita"
+    assert result["samples"]["expo_30s"]["provider"] == "Novita"
 
 
 def test_provider_switch_despite_pin_is_not_a_ttl():
     """A cache miss served by a *different* upstream says nothing about expiry."""
     responses = [_resp(2600, 0, provider="SiliconFlow"),
                  _resp(2600, 2500, provider="SiliconFlow"),   # confirm: warm
-                 _resp(2600, 0, provider="GMICloud")]         # delay 30s: other upstream
+                 _resp(2600, 0, provider="GMICloud")]         # expo_30s: other upstream
     with patch.object(pi.time, "sleep", lambda s: None):
         result = pi.cache_ttl_test_round(client=_client(responses))
 
