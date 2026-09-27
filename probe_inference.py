@@ -143,13 +143,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--cache-ttl-test", action=argparse.BooleanOptionalAction,
                    dest="cache_ttl_test", default=False,
                    help="Run an extra round that empirically measures the endpoint's "
-                        "prompt-cache TTL: exponential search (doubling delays) finds "
-                        "a bracket where the cached-token count collapses, then a "
-                        "binary search (re-priming per probed midpoint) narrows it. "
-                        "Off by default (it takes several minutes); pass "
-                        "--cache-ttl-test to enable. Use --cache-ttl-only to run just "
-                        "this round against an existing report, skipping all other "
-                        "rounds.")
+                        "prompt-cache TTL: a fresh, distinct prefix is primed every "
+                        "tick (5 min) and checked exactly once, at exactly that delay "
+                        "since its own prime, until the first cold checkpoint brackets "
+                        "the TTL. Off by default (it takes roughly as long as the TTL "
+                        "itself); pass --cache-ttl-test to enable. Use --cache-ttl-only "
+                        "to run just this round against an existing report, skipping "
+                        "all other rounds.")
     p.add_argument("--cache-ttl-only", action="store_true", dest="cache_ttl_only",
                    help="Run only the CACH prompt-cache TTL round: load the existing "
                         "capabilities_<model>.json, add/refresh its cache_ttl_test "
@@ -2435,48 +2435,52 @@ def agentknit_default_tools_test_round(client: openai.OpenAI) -> dict:
 
 # -- CACH test -----------------------------------------------------------------
 #
-# Empirically measures the endpoint's prompt-cache TTL in two phases, watching
-# the provider-reported cached-prompt-token count (`usage.prompt_cache_hit_tokens`,
-# `usage.cached_tokens` / `usage.prompt_tokens_details.cached_tokens`):
+# Empirically measures the endpoint's prompt-cache TTL in a single forward pass,
+# watching the provider-reported cached-prompt-token count
+# (`usage.prompt_cache_hit_tokens`, `usage.cached_tokens` /
+# `usage.prompt_tokens_details.cached_tokens`):
 #
-#   1. Exponential search: prime the cache once, then re-send the identical
-#      prefix at doubling elapsed times since the prime (30s, 60s, 120s, ...)
-#      until the first cold (cache-miss) sample, bracketing the TTL between
-#      the last warm and first cold checkpoint. This costs one prime plus the
-#      delay of the first cold rung, same as the old fixed-delay design.
-#   2. Binary search: elapsed time cannot run backwards within one prime, so
-#      narrowing the bracket requires a *fresh* prime for every probed
-#      midpoint, followed by waiting exactly that midpoint before the
-#      confirming re-send. Each round halves the bracket until it is within
-#      tolerance or a round budget is exhausted.
+# a fresh, distinct prefix is primed for every checkpoint (5 min, 10 min, 15
+# min, ...) and checked exactly once, at exactly that delay since *its own*
+# prime. Using a dedicated prefix per checkpoint -- rather than repeatedly
+# polling one shared prefix -- means no checkpoint's warm confirmation can
+# itself extend the entry it is testing: several providers document prompt
+# caches as an idle timeout that resets on every hit, so polling a single
+# entry risks measuring "how long does it survive if kept alive by our own
+# polling" instead of the TTL. Because every checkpoint's prime lands on the
+# same forward-moving clock, this costs one wait per checkpoint on a single
+# timeline -- no re-priming a shrinking bracket, no repeated full-length
+# waits -- so total wall time is close to the TTL itself, the minimum
+# possible (you cannot know a TTL faster than waiting for it to expire once).
 #
 # The result is informational rather than pass/fail: a TTL has no right or
 # wrong value. It only fails when the endpoint never reports cached tokens at
 # all (no observable prompt cache) or never answers.
 
-_CACH_TOKEN_TARGET          = 2500     # rough token budget for the fixed prefix
-_CACH_WARM_FRACTION         = 0.5      # cached >= fraction of prompt tokens -> warm
-_CACH_WARM_MIN              = 500      # absolute floor: ignore trivial sub-prefix matches
-_CACH_INITIAL_DELAY_SECONDS = 30       # first exponential-search checkpoint
-_CACH_GROWTH_FACTOR         = 2        # doubling factor between checkpoints
-_CACH_MAX_SECONDS           = 4 * 3600 # ceiling: report a lower bound past this
-_CACH_BISECT_MAX_ROUNDS     = 6        # cap on re-prime/wait/confirm cycles
-_CACH_BISECT_MIN_BRACKET    = 20       # stop bisecting below this bracket width (s)
-_CACH_BISECT_REL_TOLERANCE  = 0.1      # ...or once bracket <= 10% of the upper bound
+_CACH_TOKEN_TARGET   = 2500     # rough token budget for each fixed prefix
+_CACH_WARM_FRACTION  = 0.5      # cached >= fraction of prompt tokens -> warm
+_CACH_WARM_MIN       = 500      # absolute floor: ignore trivial sub-prefix matches
+_CACH_TICK_SECONDS   = 300      # checkpoint spacing (5 min): resolution of the TTL bracket
+_CACH_MAX_SECONDS    = 4 * 3600 # ceiling: report a lower bound past this
 
 
 class _CachChatError(Exception):
     """The endpoint refused the bare cache-TTL probe call itself."""
 
 
-def _cach_build_prefix() -> str:
-    """Build a large, fixed prompt prefix (~_CACH_TOKEN_TARGET tokens)."""
+def _cach_build_prefix(generation: int = 0) -> str:
+    """Build a large, fixed prompt prefix (~_CACH_TOKEN_TARGET tokens).
+
+    ``generation`` selects a distinct, deterministic prefix per checkpoint so
+    each one is a fresh cache entry, never touched before its single check.
+    """
     words = ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda "
              "mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega "
              "cache prompt token latency provider endpoint sample probe").split()
-    rng = random.Random(42)  # deterministic across runs/delays
-    lines = ["The following reference text is fixed. Read it once and keep it "
-             "in mind; the actual question comes after it.", ""]
+    rng = random.Random(42 + generation)  # deterministic per generation
+    lines = [f"The following reference text (generation {generation}) is fixed. "
+             "Read it once and keep it in mind; the actual question comes "
+             "after it.", ""]
     i = 0
     while len("\n".join(lines)) // 4 < _CACH_TOKEN_TARGET:
         sent = " ".join(rng.choice(words) for _ in range(50))
@@ -2519,14 +2523,12 @@ def _cach_cached_tokens(resp) -> int | None:
 
 def cache_ttl_test_round(client: openai.OpenAI) -> dict:
     section("CACH test -- empirically measuring the endpoint's prompt-cache TTL")
-    print("\nPrimes the cache with a large fixed prefix, doubles the wait each round")
-    print("until a cache miss appears (exponential search), then re-primes and")
-    print("binary-searches the gap between the last warm and first cold delay to")
-    print("narrow the TTL bracket.\n")
+    print(f"\nPrimes a fresh, distinct prefix every {_CACH_TICK_SECONDS}s and checks each "
+          "one exactly once, at exactly that delay since its own prime, on a single "
+          "forward-moving clock. The TTL is bracketed between the last warm and the "
+          "first cold checkpoint.\n")
 
-    prefix = _cach_build_prefix()
-
-    def _one_call(tag: str, pin_provider: str | None = None) -> dict:
+    def _one_call(tag: str, prefix: str, pin_provider: str | None = None) -> dict:
         messages = [
             {"role": "user",
              "content": f"{prefix}\n\nQuestion ({tag}): in one word, what colour is the sky?"},
@@ -2561,12 +2563,12 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
     def _is_warm(cached: int | None, prompt: int) -> bool:
         return cached is not None and cached >= max(_CACH_WARM_MIN, _CACH_WARM_FRACTION * prompt)
 
+    gen0_prefix = _cach_build_prefix(0)
     try:
-        prime = _one_call("prime")
+        prime = _one_call("prime", gen0_prefix)
     except _CachChatError as e:
         print(f"[prime] endpoint refused the bare probe call -- {e}")
         return {"error": f"prime request failed: {str(e)[:500]}"}
-    prime_time = time.monotonic()
     samples["prime"] = prime["sample"]
     if _PROBE_DIR is not None:
         _save_probe("cache_ttl_prime", prime["messages"], prime["resp"])
@@ -2577,7 +2579,7 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
     # A load-balanced endpoint (OpenRouter) serves each request from a different
     # upstream by default, which makes a cold re-send ambiguous: it can mean
     # "cache expired" or just "another upstream".  Pin the provider that answered
-    # the prime call so all re-sends share its cache namespace.
+    # the prime call so every later call shares its cache namespace.
     pinned_provider = prime["sample"].get("provider")
     if pinned_provider:
         print(f"[pin] pinning provider to {pinned_provider!r} for all re-sends")
@@ -2603,11 +2605,12 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
                          "from this endpoint",
                 **result_provider}
 
-    # Immediate (0-delay) re-send: proves the prefix is cacheable at all on this
-    # provider, before any expiry can be blamed.  Without it, a cold first
-    # delayed sample cannot be told apart from "no cache reuse ever".
+    # Immediate (0-delay) re-send of generation 0: proves the prefix is
+    # cacheable at all on this provider, before any expiry can be blamed.
+    # Without it, a cold first checkpoint cannot be told apart from "no cache
+    # reuse ever".
     try:
-        confirm = _one_call("confirm_0s", pin_provider=pinned_provider)
+        confirm = _one_call("confirm_0s", gen0_prefix, pin_provider=pinned_provider)
     except _CachChatError as e:
         print(f"[confirm_0s] endpoint refused the bare probe call -- {e}")
         return {"error": f"confirm request failed: {str(e)[:500]}", "samples": samples,
@@ -2636,25 +2639,37 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
                 "error": "no cache reuse on an immediate re-send; no TTL measurable",
                 **result_provider}
 
-    # -- Phase 1: exponential search for a bracket [lo, hi] -------------------
-    # Reuses the single prime above: each round waits until the *cumulative*
-    # elapsed time since the prime reaches the next doubled target, so this
-    # phase costs one prime plus the delay of the first cold rung, same as the
-    # old fixed-delay design.
-    lo = 0.0  # confirm_0s already proved warm at ~0s
-    hi: float | None = None
-    target = float(_CACH_INITIAL_DELAY_SECONDS)
-    while target <= _CACH_MAX_SECONDS:
-        wait_needed = target - (time.monotonic() - prime_time)
-        if wait_needed > 0:
-            print(f"[expo {target:.0f}s] waiting to reach {target:.0f}s since prime...")
-            time.sleep(wait_needed)
-        label = f"expo_{target:.0f}s"
+    def _check_checkpoint(generation: int, checkpoint: float) -> tuple[bool, dict] | dict:
+        """Prime a fresh prefix for this checkpoint and, after waiting exactly
+        `checkpoint` seconds since that prime, check it exactly once. Returns
+        (warm, sample) on success, or an error/mismatch result dict."""
+        gen_prefix = _cach_build_prefix(generation)
+        gen_prime_label = f"gen{generation}_prime"
         try:
-            run = _one_call(label, pin_provider=pinned_provider)
+            gen_prime = _one_call(gen_prime_label, gen_prefix, pin_provider=pinned_provider)
         except _CachChatError as e:
-            print(f"[expo {target:.0f}s] endpoint refused the bare probe call -- {e}")
-            return {"error": f"request at {target:.0f}s failed: {str(e)[:500]}",
+            print(f"[checkpoint {checkpoint:.0f}s] re-prime refused -- {e}")
+            return {"error": f"prime for checkpoint {checkpoint:.0f}s failed: {str(e)[:500]}",
+                    "samples": samples, **result_provider}
+        served_by = gen_prime["sample"].get("provider")
+        if pinned_provider and served_by not in (None, pinned_provider):
+            return _mismatch_result(served_by)
+        samples[gen_prime_label] = gen_prime["sample"]
+        if _PROBE_DIR is not None:
+            _save_probe(f"cache_ttl_{gen_prime_label}", gen_prime["messages"], gen_prime["resp"])
+        gen_prime_time = time.monotonic()
+
+        wait_needed = checkpoint - (time.monotonic() - gen_prime_time)
+        if wait_needed > 0:
+            print(f"[checkpoint {checkpoint:.0f}s] waiting {wait_needed:.0f}s since "
+                  f"generation {generation}'s prime...")
+            time.sleep(wait_needed)
+        label = f"gen{generation}_check_{checkpoint:.0f}s"
+        try:
+            run = _one_call(label, gen_prefix, pin_provider=pinned_provider)
+        except _CachChatError as e:
+            print(f"[checkpoint {checkpoint:.0f}s] endpoint refused the bare probe call -- {e}")
+            return {"error": f"check at checkpoint {checkpoint:.0f}s failed: {str(e)[:500]}",
                     "samples": samples, **result_provider}
         sample = run["sample"]
         samples[label] = sample
@@ -2664,88 +2679,69 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
         cached = sample["cached_tokens"]
         served_by = sample.get("provider")
         warm = _is_warm(cached, prompt)
-        print(f"[expo {target:.0f}s] prompt_tokens={prompt} cached={cached} "
+        print(f"[checkpoint {checkpoint:.0f}s] prompt_tokens={prompt} cached={cached} "
               f"provider={served_by or '?'} -> {'WARM' if warm else 'COLD'}")
         if pinned_provider and served_by not in (None, pinned_provider):
             return _mismatch_result(served_by)
         if cached is None:
             return _no_cache_result()
+        return warm, sample
+
+    # -- Single forward pass: one dedicated prefix per checkpoint -------------
+    # Every checkpoint is a fresh entry touched exactly twice (its own prime,
+    # then its own single check), so no checkpoint's confirmation can extend
+    # the entry it is testing. Checkpoints land on one shared forward clock
+    # (checkpoint = generation * tick), so this costs one wait per tick on a
+    # single timeline, not a repeated full-length wait per candidate.
+    lo = 0.0  # confirm_0s already proved warm at ~0s
+    hi: float | None = None
+    generation = 1
+    checkpoint = float(_CACH_TICK_SECONDS)
+    while checkpoint <= _CACH_MAX_SECONDS:
+        outcome = _check_checkpoint(generation, checkpoint)
+        if isinstance(outcome, dict):
+            return outcome
+        warm, _sample = outcome
         if warm:
-            lo = target
-            target *= _CACH_GROWTH_FACTOR
+            lo = checkpoint
+            generation += 1
+            checkpoint += _CACH_TICK_SECONDS
         else:
-            hi = target
+            hi = checkpoint
             break
 
     if hi is None:
-        # still warm at the ceiling: report a lower bound only, no bisection
-        # is possible without a known cold sample to bisect towards
+        # still warm at the ceiling: report a lower bound only
         result = {
             "samples": samples, "cache_observed": True,
             "ttl_min_seconds": lo, "ttl_max_seconds": None,
             "ttl_min_minutes": round(lo / 60, 2), "ttl_max_minutes": None,
             "measured_ttl_seconds": None, "measured_ttl_minutes": None,
-            "search_strategy": "exponential",
+            "search_strategy": "single-pass", "tick_seconds": _CACH_TICK_SECONDS,
             **result_provider,
         }
         print(f"\nCACH summary: still warm after {lo:.0f}s (ceiling reached) -- "
               f"TTL > {lo:.0f}s (upper bound not reached)")
         return result
 
-    # -- Phase 2: binary search the [lo, hi] gap -------------------------------
-    # Elapsed time cannot run backwards within one prime, so probing a midpoint
-    # earlier than the already-elapsed `hi` requires a fresh prime, then
-    # waiting exactly that midpoint before the confirming re-send.
-    bisect_rounds = 0
-    while (bisect_rounds < _CACH_BISECT_MAX_ROUNDS
-           and (hi - lo) > max(_CACH_BISECT_MIN_BRACKET, _CACH_BISECT_REL_TOLERANCE * hi)):
-        bisect_rounds += 1
-        mid = round((lo + hi) / 2)
-        print(f"[bisect {bisect_rounds}] re-priming to test {mid}s "
-              f"(bracket {lo:.0f}-{hi:.0f}s)...")
-        try:
-            reprime = _one_call(f"bisect_{bisect_rounds}_prime", pin_provider=pinned_provider)
-        except _CachChatError as e:
-            print(f"[bisect {bisect_rounds}] re-prime refused -- {e}; stopping bisection")
-            break
-        served_by = reprime["sample"].get("provider")
-        if pinned_provider and served_by not in (None, pinned_provider):
-            return _mismatch_result(served_by)
-        reprime_time = time.monotonic()
-        samples[f"bisect_{bisect_rounds}_prime"] = reprime["sample"]
-        if _PROBE_DIR is not None:
-            _save_probe(f"cache_ttl_bisect_{bisect_rounds}_prime",
-                        reprime["messages"], reprime["resp"])
-        wait_needed = mid - (time.monotonic() - reprime_time)
-        if wait_needed > 0:
-            time.sleep(wait_needed)
-        label = f"bisect_{bisect_rounds}_{mid}s"
-        try:
-            run = _one_call(label, pin_provider=pinned_provider)
-        except _CachChatError as e:
-            print(f"[bisect {bisect_rounds}] endpoint refused the bare probe call -- "
-                  f"{e}; stopping bisection")
-            break
-        sample = run["sample"]
-        samples[label] = sample
-        if _PROBE_DIR is not None:
-            _save_probe(f"cache_ttl_{label}", run["messages"], run["resp"])
-        prompt = sample["prompt_tokens"] or 0
-        cached = sample["cached_tokens"]
-        served_by = sample.get("provider")
-        warm = _is_warm(cached, prompt)
-        print(f"[bisect {bisect_rounds}] mid={mid}s prompt_tokens={prompt} cached={cached} "
-              f"provider={served_by or '?'} -> {'WARM' if warm else 'COLD'}")
-        if pinned_provider and served_by not in (None, pinned_provider):
-            return _mismatch_result(served_by)
-        if cached is None:
-            print(f"[bisect {bisect_rounds}] no cached tokens reported on this re-prime -- "
-                  f"stopping bisection, keeping the exponential-phase bracket")
-            break
-        if warm:
-            lo = mid
+    # One more checkpoint, one tick past the first cold one: confirms the
+    # transition is a real, stable TTL rather than a one-off fluke (a cache
+    # eviction from memory pressure, a transient error, ...).
+    confirmation: dict | None = None
+    confirm_outcome = _check_checkpoint(generation + 1, checkpoint + _CACH_TICK_SECONDS)
+    if isinstance(confirm_outcome, tuple):
+        confirm_warm2, confirm_sample2 = confirm_outcome
+        confirmation = {"checkpoint_seconds": checkpoint + _CACH_TICK_SECONDS,
+                        "warm": confirm_warm2, "sample": confirm_sample2}
+        if confirm_warm2:
+            print(f"\n[confirm] generation {generation + 1} was still WARM one tick past the "
+                  f"first cold checkpoint -- the {lo:.0f}-{hi:.0f}s transition may not be stable")
         else:
-            hi = mid
+            print(f"\n[confirm] generation {generation + 1} was COLD as expected -- "
+                  f"the {lo:.0f}-{hi:.0f}s transition looks stable")
+    else:
+        print(f"\n[confirm] could not run the follow-up confirmation checkpoint "
+              f"({confirm_outcome.get('error') or confirm_outcome.get('provider_mismatch')})")
 
     result: dict = {
         "samples": samples,
@@ -2754,7 +2750,9 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
         "ttl_max_seconds": hi,
         "ttl_min_minutes": round(lo / 60, 2),
         "ttl_max_minutes": round(hi / 60, 2),
-        "search_strategy": "exponential+bisection" if bisect_rounds else "exponential",
+        "search_strategy": "single-pass",
+        "tick_seconds": _CACH_TICK_SECONDS,
+        "confirmation": confirmation,
         **result_provider,
     }
     result["measured_ttl_seconds"] = lo + (hi - lo) / 2
@@ -5225,18 +5223,21 @@ def render_markdown_report(output: dict) -> str:
         samples = cache_ttl_test.get("samples") or {}
         lines.append("## Prompt-cache TTL measurement (`CACH`)")
         lines.append("")
-        lines.append("Empirical prompt-cache TTL, found in two phases: an exponential "
-                     "search doubles the wait after each re-send of the same fixed prefix "
-                     "until a cache miss appears, bracketing the TTL; a binary search then "
-                     "re-primes the cache for each probed midpoint (elapsed time cannot run "
-                     "backwards within one prime) to narrow that bracket. WARM means the "
-                     "provider reported most prompt tokens as cached; COLD means the cache "
-                     "entry had expired. An immediate (0-delay) re-send first proves the "
-                     "prefix is cacheable at all, and on load-balanced endpoints "
-                     "(OpenRouter) the upstream that answered the prime call is pinned for "
-                     "every re-send, since a different upstream has a different cache. "
-                     "A TTL has no right or wrong value \u2014 this section is informational, "
-                     "not pass/fail.")
+        lines.append("Empirical prompt-cache TTL, found in a single forward pass: a fresh, "
+                     "distinct prefix is primed every tick and checked exactly once, at "
+                     "exactly that delay since its own prime, until the first cold checkpoint "
+                     "brackets the TTL. Using a dedicated prefix per checkpoint \u2014 rather "
+                     "than repeatedly polling one shared prefix \u2014 means no checkpoint's "
+                     "warm confirmation can itself extend the entry it is testing (several "
+                     "providers document caches as an idle timeout that resets on every hit). "
+                     "WARM means the provider reported most prompt tokens as cached; COLD "
+                     "means the cache entry had expired. An immediate (0-delay) re-send of "
+                     "generation 0 first proves the prefix is cacheable at all, and on "
+                     "load-balanced endpoints (OpenRouter) the upstream that answered the "
+                     "prime call is pinned for every re-send, since a different upstream has "
+                     "a different cache. A one-tick-later confirmation checkpoint checks that "
+                     "the transition is stable. A TTL has no right or wrong value \u2014 this "
+                     "section is informational, not pass/fail.")
         lines.append("")
         ttl_min = cache_ttl_test.get("ttl_min_seconds")
         ttl_max = cache_ttl_test.get("ttl_max_seconds")
@@ -5285,6 +5286,13 @@ def render_markdown_report(output: dict) -> str:
             lines.append("")
         elif cache_ttl_test.get("cache_observed") is False:
             lines.append(f"> {cache_ttl_test.get('error')}")
+            lines.append("")
+        confirmation = cache_ttl_test.get("confirmation")
+        if confirmation:
+            stable = "COLD as expected" if not confirmation.get("warm") else "unexpectedly still WARM"
+            lines.append(f"> Confirmation checkpoint one tick later "
+                         f"({confirmation.get('checkpoint_seconds')}s): {stable} — "
+                         f"the transition looks {'stable' if not confirmation.get('warm') else 'unstable'}.")
             lines.append("")
     elif cache_ttl_test and cache_ttl_test.get("error"):
         lines.append("## Prompt-cache TTL measurement (`CACH`)")

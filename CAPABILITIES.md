@@ -206,17 +206,20 @@ dropping them. See `~/bin/copilot-notes.md` for the full writeup.
 
 ## `CACH`
 
-**Capability:** Endpoint prompt-cache TTL, measured empirically in two phases.
-The probe primes the cache with a large fixed prefix (~2500 tokens), then:
-
-1. **Exponential search** re-sends the identical prefix at doubling elapsed
-   times since the prime (30s, 60s, 120s, 240s, ...) until the first cold
-   sample, bracketing the TTL between the last warm and first cold checkpoint.
-2. **Binary search** narrows that bracket. Elapsed time cannot run backwards
-   within one prime, so probing a midpoint earlier than the already-elapsed
-   cold checkpoint requires a fresh prime, then waiting exactly that midpoint
-   before the confirming re-send. Stops once the bracket is within 10% of the
-   upper bound (floor 20s) or after 6 rounds.
+**Capability:** Endpoint prompt-cache TTL, measured empirically in a single
+forward pass. The probe primes a fresh, distinct ~2500-token prefix every tick
+(5 min) and checks each one exactly once, at exactly that delay since its own
+prime, until the first cold checkpoint brackets the TTL between the last warm
+and first cold tick. A dedicated prefix per checkpoint — instead of
+repeatedly polling one shared prefix — means no checkpoint's warm
+confirmation can itself extend the entry it is testing: several providers
+document prompt caches as an idle timeout that resets on every hit, so
+polling a single entry risks measuring "how long does our own polling keep
+this alive" rather than the TTL. Because every checkpoint lands on the same
+forward-moving clock, total wall time is close to the TTL itself — the
+minimum possible, since no method can know a TTL faster than waiting for it
+to expire once. One checkpoint past the first cold tick is re-checked
+(a fresh generation of its own) to confirm the transition is stable.
 
 Warmth is judged from the provider-reported cached-token count
 (`usage.prompt_cache_hit_tokens`, `usage.cached_tokens`,
@@ -224,10 +227,11 @@ Warmth is judged from the provider-reported cached-token count
 least half of its prompt tokens (and at least 500) come back cached.
 
 - **Unit:** seconds / minutes (a measured range, not a pass/fail score)
-- **Range:** bracketed between the last warm and the first cold delay; a TTL
-  has no right or wrong value, so this capability is informational only
-- **Source:** `cache_ttl_test` (off by default — takes several minutes;
-  enable with `--cache-ttl-test`)
+- **Range:** bracketed between the last warm and the first cold checkpoint,
+  with resolution equal to the tick spacing (5 min by default); a TTL has no
+  right or wrong value, so this capability is informational only
+- **Source:** `cache_ttl_test` (off by default — takes roughly as long as the
+  TTL itself; enable with `--cache-ttl-test`)
 
 ## Context window
 
@@ -314,11 +318,11 @@ Two endpoint-owned sources are tried in order of trust:
   estimate for any single phrasing. A low `ASKQ` score means "this model's
   ask-the-user behavior is phrasing-fragile," not "this model never asks."
 - `CACH` is the only capability that is off by default: measuring a TTL
-  takes several minutes of real waiting (one prime plus the delay of the
-  first cold rung, plus a handful of re-primed bisection rounds to narrow
-  the bracket). Enable it with `--cache-ttl-test`. Unlike every other
-  capability it is informational, not pass/fail, so it never appears in the
-  "Missing capabilities" section when skipped.
+  takes roughly as long as the TTL itself (a single forward pass, one tick
+  of waiting per checkpoint, plus one confirmation checkpoint). Enable it
+  with `--cache-ttl-test`. Unlike every other capability it is
+  informational, not pass/fail, so it never appears in the "Missing
+  capabilities" section when skipped.
 - `CORS`, `IPV6`, `H2` and `H3` are measured without a model behind them:
   they are properties of the endpoint's network and HTTP layers, not of the
   model, and their requests carry no Authorization at all, so `--cors-only`

@@ -120,8 +120,8 @@ editable-installed); if it isn't, the test reports an error and every
 other capability still runs. Skip it explicitly with `--no-agentknit-test`.
 
 `CACH` (empirical prompt-cache TTL measurement) is the one test that is
-off by default — it takes several minutes of real waiting. Enable it with
-`--cache-ttl-test`.
+off by default — it takes roughly as long as the TTL itself to measure.
+Enable it with `--cache-ttl-test`.
 
 `CORS` needs no credentials at all (it is a property of the endpoint's HTTP
 layer, and its requests carry no `Authorization`), so an existing report can

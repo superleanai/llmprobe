@@ -47,47 +47,60 @@ def test_cached_tokens_extraction_variants():
     assert pi._cach_cached_tokens(SimpleNamespace(usage=None)) is None
 
 
-def test_ttl_bracketed_by_exponential_search_then_narrowed_by_bisection():
-    # prime, confirm_0s: warm; expo_30s: warm; expo_60s: cold -> bracket [30,60]
-    # bisection: bracket already <= max(20, 0.1*60)=20? 60-30=30 > 20, so one
-    # round: mid=45, re-prime (warm), then confirm at 45s: cold -> hi=45.
-    # bracket now 45-30=15 <= 20 -> stop.
+def test_ttl_bracketed_in_a_single_pass_with_confirmation():
+    # prime+confirm_0s warm at gen0; gen1 checkpoint (300s) warm; gen2
+    # checkpoint (600s) cold -> bracket [300,600]; confirmation checks gen3
+    # at 900s, expected cold.
     responses = [
-        _resp(2600, 0),      # prime
-        _resp(2600, 2500),   # confirm_0s: warm
-        _resp(2600, 2500),   # expo_30s: warm
-        _resp(2600, 0),      # expo_60s: cold -> hi=60
-        _resp(2600, 2500),   # bisect_1_prime: warm (proves cacheable again)
-        _resp(2600, 0),      # bisect_1_45s: cold -> hi=45
+        _resp(2600, 0),      # prime (gen0)
+        _resp(2600, 2500),   # confirm_0s (gen0): warm
+        _resp(2600, 2500),   # gen1_prime
+        _resp(2600, 2500),   # gen1_check_300s: warm
+        _resp(2600, 2500),   # gen2_prime
+        _resp(2600, 0),      # gen2_check_600s: cold -> hi=600
+        _resp(2600, 2500),   # gen3_prime (confirmation)
+        _resp(2600, 0),      # gen3_check_900s: cold, confirms stability
     ]
     with patch.object(pi.time, "sleep", lambda s: None):
         result = pi.cache_ttl_test_round(client=_client(responses))
 
     assert result["cache_observed"] is True
-    assert result["ttl_min_seconds"] == 30
-    assert result["ttl_max_seconds"] == 45
-    assert result["search_strategy"] == "exponential+bisection"
+    assert result["ttl_min_seconds"] == 300
+    assert result["ttl_max_seconds"] == 600
+    assert result["search_strategy"] == "single-pass"
+    assert result["tick_seconds"] == pi._CACH_TICK_SECONDS
+    assert result["confirmation"]["warm"] is False
+    assert result["confirmation"]["checkpoint_seconds"] == 900
     assert set(result["samples"]) == {
-        "prime", "confirm_0s", "expo_30s", "expo_60s",
-        "bisect_1_prime", "bisect_1_45s",
+        "prime", "confirm_0s",
+        "gen1_prime", "gen1_check_300s",
+        "gen2_prime", "gen2_check_600s",
+        "gen3_prime", "gen3_check_900s",
     }
 
 
-def test_bisection_narrows_bracket_starting_from_zero():
-    # expo_30s cold immediately after confirm_0s -> bracket [0,30], width 30
-    # which is > max(20, 0.1*30)=20, so one bisection round narrows further.
+def test_each_checkpoint_prefix_is_touched_at_most_twice():
+    """Every generation must be primed once and checked once -- never
+    re-touched -- so a sliding/idle-timeout cache can't be refreshed by our
+    own measurement."""
     responses = [
-        _resp(2600, 0),      # prime
-        _resp(2600, 2500),   # confirm_0s: warm
-        _resp(2600, 0),      # expo_30s: cold -> hi=30, lo=0
-        _resp(2600, 2500),   # bisect_1_prime: warm
-        _resp(2600, 2500),   # bisect_1_15s: warm -> lo=15, bracket now 15 <= 20, stop
+        _resp(2600, 0), _resp(2600, 2500),   # prime, confirm_0s
+        _resp(2600, 2500), _resp(2600, 0),   # gen1_prime, gen1_check: cold -> hi=300
+        _resp(2600, 2500), _resp(2600, 0),   # gen2_prime (confirmation), gen2_check: cold
     ]
+    seen_content: dict[str, int] = {}
+    calls: list[dict] = []
     with patch.object(pi.time, "sleep", lambda s: None):
-        result = pi.cache_ttl_test_round(client=_client(responses))
-
-    assert result["ttl_min_seconds"] == 15
-    assert result["ttl_max_seconds"] == 30
+        result = pi.cache_ttl_test_round(client=_client(responses, calls))
+    for call in calls:
+        content = call["messages"][0]["content"].split("\n\nQuestion")[0]
+        seen_content[content] = seen_content.get(content, 0) + 1
+    # gen0's prefix is touched twice (prime + confirm_0s); every later
+    # generation's prefix is touched at most twice (its own prime + its own
+    # single check).
+    assert all(count <= 2 for count in seen_content.values())
+    assert result["ttl_min_seconds"] == 0
+    assert result["ttl_max_seconds"] == 300
 
 
 def test_no_cache_reported_is_informational_error():
@@ -116,18 +129,15 @@ def test_no_cache_reuse_on_immediate_resend_reports_no_ttl():
 
 def test_still_warm_at_ceiling_reports_lower_bound_only():
     responses = [_resp(2600, 0), _resp(2600, 2500)]  # prime, confirm_0s
-    n_checkpoints = 0
-    target = pi._CACH_INITIAL_DELAY_SECONDS
-    while target <= pi._CACH_MAX_SECONDS:
-        n_checkpoints += 1
-        target *= pi._CACH_GROWTH_FACTOR
-    responses += [_resp(2600, 2500) for _ in range(n_checkpoints)]
+    n_checkpoints = int(pi._CACH_MAX_SECONDS // pi._CACH_TICK_SECONDS)
+    for _ in range(n_checkpoints):
+        responses += [_resp(2600, 2500), _resp(2600, 2500)]  # gen_prime, gen_check: warm
     with patch.object(pi.time, "sleep", lambda s: None):
         result = pi.cache_ttl_test_round(client=_client(responses))
 
     assert result["ttl_max_seconds"] is None
     assert result["measured_ttl_seconds"] is None
-    assert result["search_strategy"] == "exponential"
+    assert result["search_strategy"] == "single-pass"
 
 
 def test_provider_is_pinned_on_every_resend():
@@ -137,10 +147,10 @@ def test_provider_is_pinned_on_every_resend():
     responses = [
         _resp(2600, 0, provider="Novita"),    # prime
         _resp(2600, 2500, provider="Novita"), # confirm_0s: warm
-        _resp(2600, 2500, provider="Novita"), # expo_30s: warm
-        _resp(2600, 0, provider="Novita"),    # expo_60s: cold -> hi=60
-        _resp(2600, 2500, provider="Novita"), # bisect_1_prime
-        _resp(2600, 0, provider="Novita"),    # bisect_1_45s: cold -> hi=45
+        _resp(2600, 2500, provider="Novita"), # gen1_prime
+        _resp(2600, 0, provider="Novita"),    # gen1_check_300s: cold -> hi=300
+        _resp(2600, 2500, provider="Novita"), # gen2_prime (confirmation)
+        _resp(2600, 0, provider="Novita"),    # gen2_check_600s: cold
     ]
     with patch.object(pi.time, "sleep", lambda s: None):
         result = pi.cache_ttl_test_round(client=_client(responses, calls))
@@ -152,14 +162,14 @@ def test_provider_is_pinned_on_every_resend():
     for call in calls[1:]:
         assert call["extra_body"] == {"provider": {"order": ["Novita"],
                                                    "allow_fallbacks": False}}
-    assert result["samples"]["expo_30s"]["provider"] == "Novita"
+    assert result["samples"]["gen1_check_300s"]["provider"] == "Novita"
 
 
 def test_provider_switch_despite_pin_is_not_a_ttl():
     """A cache miss served by a *different* upstream says nothing about expiry."""
     responses = [_resp(2600, 0, provider="SiliconFlow"),
                  _resp(2600, 2500, provider="SiliconFlow"),   # confirm: warm
-                 _resp(2600, 0, provider="GMICloud")]         # expo_30s: other upstream
+                 _resp(2600, 0, provider="GMICloud")]         # gen1_prime: other upstream
     with patch.object(pi.time, "sleep", lambda s: None):
         result = pi.cache_ttl_test_round(client=_client(responses))
 
@@ -173,8 +183,9 @@ def test_cach_provider_extraction():
     assert pi._cach_provider(_resp(10, 0)) is None
 
 
-def test_fixed_prefix_is_large_and_deterministic():
-    a = pi._cach_build_prefix()
-    b = pi._cach_build_prefix()
+def test_prefix_is_large_deterministic_and_distinct_per_generation():
+    a = pi._cach_build_prefix(0)
+    b = pi._cach_build_prefix(0)
     assert a == b
     assert len(a) // 4 >= pi._CACH_TOKEN_TARGET
+    assert pi._cach_build_prefix(1) != pi._cach_build_prefix(0)
