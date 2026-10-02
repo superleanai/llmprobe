@@ -41,6 +41,8 @@ class FakeCacheEndpoint:
     def create(self, **kw):
         self.calls.append(kw)
         content = kw["messages"][0]["content"]
+        if isinstance(content, list):
+            content = "".join(block["text"] for block in content)
         prefix, tag = content.split("\n\nQuestion (")[0], content.split("Question (")[1].split(")")[0]
         self.now += self.latency
         last = self.touched.get(prefix)
@@ -163,6 +165,20 @@ def test_provider_is_pinned_on_every_resend():
     assert "extra_body" not in ep.calls[0]
     for call in ep.calls[1:]:
         assert call["extra_body"] == {"provider": {"order": ["Novita"], "allow_fallbacks": False}}
+
+
+def test_cache_control_and_extra_body_on_every_call():
+    ep = FakeCacheEndpoint(ttl=lambda p: 1000, provider=lambda n: "Anthropic")
+    ttl = {"type": "ephemeral", "ttl": "1h"}
+    with patch.object(pi, "_CACH_CACHE_CONTROL", ttl), \
+         patch.object(pi, "_CACH_EXTRA_BODY", {"prompt_cache_retention": "24h"}):
+        result = run(ep)
+    assert (result["ttl_min_seconds"], result["ttl_max_seconds"]) == (900, 1200)
+    for call in ep.calls:
+        prefix_block, question = call["messages"][0]["content"]
+        assert prefix_block["cache_control"] == ttl and "cache_control" not in question
+        assert call["extra_body"]["prompt_cache_retention"] == "24h"
+    assert ep.calls[1]["extra_body"]["provider"]["order"] == ["Anthropic"]
 
 
 def test_provider_switch_despite_pin_is_not_a_ttl():

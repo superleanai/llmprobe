@@ -2468,6 +2468,8 @@ _CACH_WARM_MIN       = 500      # absolute floor: ignore trivial sub-prefix matc
 _CACH_TICK_SECONDS   = 300      # checkpoint spacing (5 min): resolution of the TTL bracket
 _CACH_MAX_SECONDS    = 4 * 3600 # ceiling: report a lower bound past this
 _CACH_REPLICAS       = 3        # independent prefixes per checked age
+_CACH_CACHE_CONTROL: dict | None = None  # e.g. {"type": "ephemeral", "ttl": "1h"} for Anthropic
+_CACH_EXTRA_BODY: dict = {}     # extra request fields on every call, e.g. {"prompt_cache_retention": "24h"}
 
 
 def _cach_schedule() -> list[float]:
@@ -2548,20 +2550,25 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
           "survival curve (warm/total per age).\n")
 
     def _one_call(tag: str, prefix: str, pin_provider: str | None = None) -> dict:
-        messages = [
-            {"role": "user",
-             "content": f"{prefix}\n\nQuestion ({tag}): in one word, what colour is the sky?"},
-        ]
+        question = f"\n\nQuestion ({tag}): in one word, what colour is the sky?"
+        content: str | list = prefix + question
+        if _CACH_CACHE_CONTROL:
+            # explicit caching (Anthropic): the breakpoint closes the prefix block
+            content = [{"type": "text", "text": prefix, "cache_control": dict(_CACH_CACHE_CONTROL)},
+                       {"type": "text", "text": question}]
+        messages = [{"role": "user", "content": content}]
         # This test needs a bare tools-free request -- going through chat()
         # would send tools=None verbatim, which some endpoints (e.g. Kimi's
         # Coding API) 400 on.
         kwargs: dict = dict(model=MODEL, messages=messages,
                             temperature=_probe_temperature(), timeout=300)
+        extra_body = dict(_CACH_EXTRA_BODY)  # e.g. prompt_cache_retention: "24h"
         if pin_provider:
             # Load-balanced endpoints pick an upstream per request; pin it so
             # every re-send hits the upstream that wrote the cache entry.
-            kwargs["extra_body"] = {"provider": {"order": [pin_provider],
-                                                 "allow_fallbacks": False}}
+            extra_body["provider"] = {"order": [pin_provider], "allow_fallbacks": False}
+        if extra_body:
+            kwargs["extra_body"] = extra_body
         t0 = time.monotonic()
         try:
             resp = client.chat.completions.create(**kwargs)
