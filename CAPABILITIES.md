@@ -206,29 +206,34 @@ dropping them. See `~/bin/copilot-notes.md` for the full writeup.
 
 ## `CACH`
 
-**Capability:** Endpoint prompt-cache TTL, measured empirically in a single
-forward pass. The probe primes a fresh, distinct ~2500-token prefix every tick
-(5 min) and checks each one exactly once, at exactly that delay since its own
-prime, until the first cold checkpoint brackets the TTL between the last warm
-and first cold tick. A dedicated prefix per checkpoint — instead of
-repeatedly polling one shared prefix — means no checkpoint's warm
-confirmation can itself extend the entry it is testing: several providers
-document prompt caches as an idle timeout that resets on every hit, so
-polling a single entry risks measuring "how long does our own polling keep
-this alive" rather than the TTL. Because every checkpoint lands on the same
-forward-moving clock, total wall time is close to the TTL itself — the
-minimum possible, since no method can know a TTL faster than waiting for it
-to expire once. One checkpoint past the first cold tick is re-checked
-(a fresh generation of its own) to confirm the transition is stable.
+**Capability:** Endpoint prompt-cache TTL, measured empirically as a
+survival curve. The checked ages follow a fixed schedule — every 5 min up to
+1 h, then every 15 min to 2 h, 30 min to 4 h, 1 h to 8 h, 2 h to 24 h, up to
+the ceiling — with 3 fresh, distinct ~2500-token prefixes per age. Every
+prefix is primed at the start (a prefix checked at age A must have been
+primed A earlier) and checked exactly once, at exactly that age since its
+own prime. A dedicated prefix per check — instead of repeatedly polling one
+shared prefix — means no check's warm result can itself extend the entry it
+is testing: several providers document prompt caches as an idle timeout that
+resets on every hit. All checks share one forward-moving clock, so total
+wall time is close to the TTL itself. The run stops after two consecutive
+ages where every replica is cold.
+
+Eviction is not a hard cutoff on every provider, so the result is reported
+three ways: `survival` (warm / total per age), `first_miss_seconds` (first
+age with any cold replica), and the bracket `ttl_min_seconds` (every replica
+warm up to here) – `ttl_max_seconds` (every replica cold from here).
 
 Warmth is judged from the provider-reported cached-token count
 (`usage.prompt_cache_hit_tokens`, `usage.cached_tokens`,
 `usage.prompt_tokens_details.cached_tokens`, ...): a sample is WARM when at
-least half of its prompt tokens (and at least 500) come back cached.
+least half of its prompt tokens (and at least 500) come back cached. Once the
+immediate re-send has shown the endpoint reports the count, a response that
+omits it (Azure, Kimi do instead of reporting 0) is COLD.
 
 - **Unit:** seconds / minutes (a measured range, not a pass/fail score)
-- **Range:** bracketed between the last warm and the first cold checkpoint,
-  with resolution equal to the tick spacing (5 min by default); a TTL has no
+- **Range:** bracketed between the last all-warm and the first all-cold age,
+  with the schedule's resolution (5 min up to 1 h, coarser beyond); a TTL has no
   right or wrong value, so this capability is informational only
 - **Source:** `cache_ttl_test` (off by default — takes roughly as long as the
   TTL itself; enable with `--cache-ttl-test`)

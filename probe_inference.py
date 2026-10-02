@@ -2449,16 +2449,14 @@ def agentknit_default_tools_test_round(client: openai.OpenAI) -> dict:
 # entry risks measuring "how long does it survive if kept alive by our own
 # polling" instead of the TTL.
 #
-# Generations are primed in small batches (a few seconds each, back-to-back,
-# *before* any waiting starts), so checking generation i of a batch at i*tick
-# seconds since *its own* prime lands i*tick seconds after the batch started
-# -- one wait per tick on a shared clock. A fresh batch is only primed if the
-# whole current one stays warm. (Priming lazily, one generation right before
-# its own wait, would make the delay-since-its-own-prime keep growing while
-# generations are primed sequentially -- cumulative wall time would become
-# the *sum* of every checkpoint tried so far instead of just the largest
-# one.) Total wall time is close to the TTL itself, the minimum possible: no
-# method can know a TTL faster than waiting for it to expire once.
+# The checked ages follow a fixed schedule (every 5 min up to 1 h, then
+# sparser up to the ceiling), with _CACH_REPLICAS independent prefixes per
+# age. Every prefix is primed at the start, since a prefix checked at age A
+# must have been primed A seconds before: checks share one forward-moving
+# clock, and total wall time is close to the TTL itself, the minimum
+# possible. Replicas turn one fragile bracket into a survival curve (warm /
+# total per age): eviction is not a hard cutoff on every provider. The run
+# stops after two consecutive ages with every replica cold.
 #
 # The result is informational rather than pass/fail: a TTL has no right or
 # wrong value. It only fails when the endpoint never reports cached tokens at
@@ -2469,7 +2467,20 @@ _CACH_WARM_FRACTION  = 0.5      # cached >= fraction of prompt tokens -> warm
 _CACH_WARM_MIN       = 500      # absolute floor: ignore trivial sub-prefix matches
 _CACH_TICK_SECONDS   = 300      # checkpoint spacing (5 min): resolution of the TTL bracket
 _CACH_MAX_SECONDS    = 4 * 3600 # ceiling: report a lower bound past this
-_CACH_BATCH_SIZE     = 6        # generations primed together per batch (30 min of coverage)
+_CACH_REPLICAS       = 3        # independent prefixes per checked age
+
+
+def _cach_schedule() -> list[float]:
+    """Checked ages: one tick apart up to 12 ticks (1 h), then 3, 6, 12 and 24
+    ticks apart (15 min to 2 h, 30 min to 4 h, 1 h to 8 h, 2 h to 24 h)."""
+    t = _CACH_TICK_SECONDS
+    ages: list[float] = []
+    age = 0.0
+    for step, until in ((1, 12), (3, 24), (6, 48), (12, 96), (24, 288)):
+        while age + step * t <= until * t and age + step * t <= _CACH_MAX_SECONDS:
+            age += step * t
+            ages.append(age)
+    return ages
 
 
 class _CachChatError(Exception):
@@ -2531,10 +2542,10 @@ def _cach_cached_tokens(resp) -> int | None:
 
 def cache_ttl_test_round(client: openai.OpenAI) -> dict:
     section("CACH test -- empirically measuring the endpoint's prompt-cache TTL")
-    print(f"\nPrimes a fresh, distinct prefix every {_CACH_TICK_SECONDS}s and checks each "
-          "one exactly once, at exactly that delay since its own prime, on a single "
-          "forward-moving clock. The TTL is bracketed between the last warm and the "
-          "first cold checkpoint.\n")
+    print(f"\nPrimes {_CACH_REPLICAS} fresh, distinct prefixes per checked age up front "
+          f"({len(_cach_schedule())} ages, {_CACH_TICK_SECONDS}s apart at first) and checks "
+          "each one exactly once, at exactly that age since its own prime. Reports the "
+          "survival curve (warm/total per age).\n")
 
     def _one_call(tag: str, prefix: str, pin_provider: str | None = None) -> dict:
         messages = [
@@ -2695,115 +2706,105 @@ def cache_ttl_test_round(client: openai.OpenAI) -> dict:
               f"provider={served_by or '?'} -> {'WARM' if warm else 'COLD'}")
         if pinned_provider and served_by not in (None, pinned_provider):
             return _mismatch_result(served_by)
-        if cached is None:
-            return _no_cache_result()
+        # confirm_0s proved the endpoint reports cached tokens; some (Azure,
+        # Kimi) then omit the field instead of reporting 0: that is a miss.
         return warm, sample
 
-    # -- Single forward pass, refilled in batches ------------------------------
-    # Every generation is a fresh entry touched exactly twice (its own prime,
-    # then its own single check), so no checkpoint's confirmation can extend
-    # the entry it is testing. Within a batch, every generation is primed
-    # back-to-back (a few seconds each) *before* any waiting starts, so
-    # checking generation i of the batch at i*tick seconds since *its own*
-    # prime lands i*tick seconds after the batch started -- one wait per tick
-    # on a shared clock, not a repeated full-length wait per candidate (that
-    # was the bug: priming each generation lazily, right before its own wait,
-    # made the delay-since-its-own-prime keep growing while generations were
-    # primed sequentially, so cumulative wall time was the *sum* of every
-    # checkpoint tried so far instead of just the largest one). A fresh batch
-    # is only primed if the whole current one stays warm.
+    # -- One schedule, everything primed up front -------------------------------
+    # A prefix checked at age A must have been primed A seconds earlier, so
+    # every prefix of the schedule is primed at the start (ascending age), and
+    # each is checked exactly once, at its planned age since its *own* prime.
+    # Checks that fall due while later prefixes are still being primed run in
+    # between, so no check is late by more than one call. (The former batched
+    # pass primed a fresh batch every 6 ticks and kept adding the batch offset
+    # to the reported age, while every prefix it checked was at most 6 ticks
+    # old: a TTL above 30 min was never actually observed.)
+    schedule = _cach_schedule()
+    plan = [(age, 1 + j * _CACH_REPLICAS + r)
+            for j, age in enumerate(schedule) for r in range(_CACH_REPLICAS)]
+    pending: list[tuple[float, float, int, dict]] = []  # (due, age, generation, primed info)
+    outcome_by_age: dict[float, list[bool]] = {age: [] for age in schedule}
+
+    def _stop() -> bool:
+        """Two consecutive fully-checked ages with every replica cold."""
+        cold_run = 0
+        for age in schedule:
+            got = outcome_by_age[age]
+            if len(got) < _CACH_REPLICAS:
+                return False
+            cold_run = cold_run + 1 if not any(got) else 0
+            if cold_run >= 2:
+                return True
+        return False
+
+    def _run_check(due_only: bool) -> dict | None:
+        """Run the earliest pending check (only if already due when due_only).
+        Returns an error/mismatch result dict to abort with, else None."""
+        pending.sort(key=lambda p: p[0])
+        due, age, g, info = pending[0]
+        if due_only and due > time.monotonic():
+            return None
+        pending.pop(0)
+        outcome = _check_generation(g, info["prefix"], info["prime_time"], age)
+        if isinstance(outcome, dict):
+            return outcome
+        warm, sample = outcome
+        sample["age_seconds"] = round(time.monotonic() - info["prime_time"], 1)
+        outcome_by_age[age].append(warm)
+        return None
+
+    for age, g in plan:
+        while pending and min(p[0] for p in pending) <= time.monotonic():
+            if (err := _run_check(due_only=True)) is not None:
+                return err
+            if _stop():
+                break
+        if _stop():
+            break
+        info = _prime_generation(g)
+        if "prefix" not in info:
+            return info
+        pending.append((info["prime_time"] + age, age, g, info))
+    while pending and not _stop():
+        if (err := _run_check(due_only=False)) is not None:
+            return err
+
+    survival = [{"age_seconds": age, "warm": sum(got), "total": len(got)}
+                for age, got in outcome_by_age.items() if got]
     lo = 0.0  # confirm_0s already proved warm at ~0s
     hi: float | None = None
-    confirmation: dict | None = None
-    next_generation = 1
-    while hi is None and lo < _CACH_MAX_SECONDS:
-        remaining_ticks = int((_CACH_MAX_SECONDS - lo) // _CACH_TICK_SECONDS)
-        batch_size = min(_CACH_BATCH_SIZE, max(remaining_ticks, 1))
-        batch = list(range(next_generation, next_generation + batch_size))
-        primed: dict[int, dict] = {}
-        for g in batch:
-            info = _prime_generation(g)
-            if "prefix" not in info:
-                return info
-            primed[g] = info
-
-        cold_at: int | None = None  # 1-based index within the batch
-        for i, g in enumerate(batch, start=1):
-            outcome = _check_generation(g, primed[g]["prefix"], primed[g]["prime_time"],
-                                        i * _CACH_TICK_SECONDS)
-            if isinstance(outcome, dict):
-                return outcome
-            warm, _sample = outcome
-            if not warm:
-                cold_at = i
-                break
-
-        if cold_at is None:
-            # the whole batch stayed warm -- move on to a fresh batch
-            lo += batch_size * _CACH_TICK_SECONDS
-            next_generation = batch[-1] + 1
-            continue
-
-        hi = lo + cold_at * _CACH_TICK_SECONDS
-        lo = hi - _CACH_TICK_SECONDS
-
-        # One more checkpoint, one tick past the first cold one: confirms the
-        # transition is a real, stable TTL rather than a one-off fluke (a
-        # cache eviction from memory pressure, a transient error, ...).
-        if cold_at < len(batch):
-            cg = batch[cold_at]  # already primed as part of this batch
-            confirm_outcome = _check_generation(cg, primed[cg]["prefix"], primed[cg]["prime_time"],
-                                                (cold_at + 1) * _CACH_TICK_SECONDS)
-        else:
-            cg = batch[-1] + 1
-            confirm_info = _prime_generation(cg)
-            confirm_outcome = (confirm_info if "prefix" not in confirm_info else
-                              _check_generation(cg, confirm_info["prefix"],
-                                                confirm_info["prime_time"], _CACH_TICK_SECONDS))
-        if isinstance(confirm_outcome, tuple):
-            confirm_warm2, confirm_sample2 = confirm_outcome
-            confirmation = {"checkpoint_seconds": hi + _CACH_TICK_SECONDS,
-                            "warm": confirm_warm2, "sample": confirm_sample2}
-            if confirm_warm2:
-                print(f"\n[confirm] generation {cg} was still WARM one tick past the "
-                      f"first cold checkpoint -- the {lo:.0f}-{hi:.0f}s transition may not be stable")
-            else:
-                print(f"\n[confirm] generation {cg} was COLD as expected -- "
-                      f"the {lo:.0f}-{hi:.0f}s transition looks stable")
-        else:
-            print(f"\n[confirm] could not run the follow-up confirmation checkpoint "
-                  f"({confirm_outcome.get('error') or confirm_outcome.get('provider_mismatch')})")
-
-    if hi is None:
-        # still warm at the ceiling: report a lower bound only
-        result = {
-            "samples": samples, "cache_observed": True,
-            "ttl_min_seconds": lo, "ttl_max_seconds": None,
-            "ttl_min_minutes": round(lo / 60, 2), "ttl_max_minutes": None,
-            "measured_ttl_seconds": None, "measured_ttl_minutes": None,
-            "search_strategy": "single-pass", "tick_seconds": _CACH_TICK_SECONDS,
-            **result_provider,
-        }
-        print(f"\nCACH summary: still warm after {lo:.0f}s (ceiling reached) -- "
-              f"TTL > {lo:.0f}s (upper bound not reached)")
-        return result
-
+    first_miss: float | None = None
+    for row in survival:
+        if row["warm"] < row["total"] and first_miss is None:
+            first_miss = row["age_seconds"]
+        if first_miss is None:
+            lo = row["age_seconds"]
+        if row["warm"] == 0 and hi is None:
+            hi = row["age_seconds"]
     result: dict = {
-        "samples": samples,
-        "cache_observed": True,
-        "ttl_min_seconds": lo,
-        "ttl_max_seconds": hi,
+        "samples": samples, "cache_observed": True,
+        "ttl_min_seconds": lo, "ttl_max_seconds": hi,
         "ttl_min_minutes": round(lo / 60, 2),
-        "ttl_max_minutes": round(hi / 60, 2),
-        "search_strategy": "single-pass",
+        "ttl_max_minutes": round(hi / 60, 2) if hi is not None else None,
+        "first_miss_seconds": first_miss,
+        "survival": survival,
+        "replicas": _CACH_REPLICAS,
+        "search_strategy": "schedule",
         "tick_seconds": _CACH_TICK_SECONDS,
-        "confirmation": confirmation,
+        "confirmation": None,
         **result_provider,
     }
+    curve = " ".join(f"{r['age_seconds'] / 60:g}m:{r['warm']}/{r['total']}" for r in survival)
+    print(f"\nCACH survival (warm/total per age): {curve}")
+    if hi is None:
+        result["measured_ttl_seconds"] = result["measured_ttl_minutes"] = None
+        print(f"CACH summary: every replica warm up to {lo:.0f}s; "
+              f"never all cold up to {survival[-1]['age_seconds']:.0f}s")
+        return result
     result["measured_ttl_seconds"] = lo + (hi - lo) / 2
     result["measured_ttl_minutes"] = round(result["measured_ttl_seconds"] / 60, 2)
-    print(f"\nCACH summary: TTL between {lo:.0f}s and {hi:.0f}s "
-          f"(midpoint estimate {result['measured_ttl_minutes']} min)")
+    print(f"CACH summary: all replicas warm up to {lo:.0f}s, all cold from {hi:.0f}s "
+          f"(first miss at {first_miss:.0f}s)")
     return result
 
 
@@ -5268,10 +5269,10 @@ def render_markdown_report(output: dict) -> str:
         samples = cache_ttl_test.get("samples") or {}
         lines.append("## Prompt-cache TTL measurement (`CACH`)")
         lines.append("")
-        lines.append("Empirical prompt-cache TTL, found in a single forward pass: a fresh, "
-                     "distinct prefix is primed every tick and checked exactly once, at "
-                     "exactly that delay since its own prime, until the first cold checkpoint "
-                     "brackets the TTL. Using a dedicated prefix per checkpoint \u2014 rather "
+        lines.append("Empirical prompt-cache TTL: several fresh, distinct prefixes per "
+                     "checked age are primed up front and each is checked exactly once, at "
+                     "exactly that age since its own prime, giving a survival curve (warm / "
+                     "total per age). Using a dedicated prefix per check \u2014 rather "
                      "than repeatedly polling one shared prefix \u2014 means no checkpoint's "
                      "warm confirmation can itself extend the entry it is testing (several "
                      "providers document caches as an idle timeout that resets on every hit). "
@@ -5280,8 +5281,7 @@ def render_markdown_report(output: dict) -> str:
                      "generation 0 first proves the prefix is cacheable at all, and on "
                      "load-balanced endpoints (OpenRouter) the upstream that answered the "
                      "prime call is pinned for every re-send, since a different upstream has "
-                     "a different cache. A one-tick-later confirmation checkpoint checks that "
-                     "the transition is stable. A TTL has no right or wrong value \u2014 this "
+                     "a different cache. A TTL has no right or wrong value \u2014 this "
                      "section is informational, not pass/fail.")
         lines.append("")
         ttl_min = cache_ttl_test.get("ttl_min_seconds")
@@ -5302,6 +5302,11 @@ def render_markdown_report(output: dict) -> str:
             lines.append("- **Measured TTL: < first probed delay** (already cold on the first re-send)")
         else:
             lines.append("- **TTL: not measurable** (no cache reuse observed, see below)")
+        survival = cache_ttl_test.get("survival")
+        if survival:
+            lines.append(f"- **First miss:** {cache_ttl_test.get('first_miss_seconds')}s")
+            lines.append("- **Survival (warm/total per age):** " + ", ".join(
+                f"{r['age_seconds'] / 60:g} min {r['warm']}/{r['total']}" for r in survival))
         lines.append("")
         lines.append("| Sample | Prompt tokens | Cached tokens | Latency (s) | Provider | Verdict |")
         lines.append("|---|---|---|---|---|---|")
