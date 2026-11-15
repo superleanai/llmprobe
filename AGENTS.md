@@ -1,5 +1,11 @@
 # Agent instructions for this repository
 
+## Intermediate files
+
+Intermediate files must be added to `.gitignore` and deleted at the end of the
+session. Do not leave or commit generated scratch files, request/response dumps,
+or other temporary outputs.
+
 ## `api-specifications/` is reference documentation
 
 `api-specifications/{chat-completions,responses,messages}.md` document the LLM
