@@ -621,6 +621,21 @@ def _restore_previous_on_429(previous: dict, output: dict) -> None:
         output[key] = prev
 
 
+def _keep_good_ttl(new: dict, previous: dict | None) -> dict:
+    """Never replace a measured CACH result with a failed run (e.g. a 429).
+
+    A failed round is an `{"error": ...}`-only dict; when the previous report
+    holds a usable measurement it is kept and the failure is only printed.
+    """
+    failed = isinstance(new, dict) and set(new.keys()) == {"error"}
+    prev_ok = bool(previous) and not (
+        isinstance(previous, dict) and set(previous.keys()) == {"error"})
+    if failed and prev_ok:
+        print(f"CACH run failed, keeping the previous measurement: {new['error']}")
+        return previous  # type: ignore[return-value]
+    return new
+
+
 def _keep_previous_result(exc: Exception, previous: dict, key: str) -> bool:
     """Decide whether to keep the previous run's result for `key` on failure.
 
@@ -5763,7 +5778,9 @@ def main():
             client  = make_client(api_key)
         print(f"Target: {ENDPOINT}")
         print(f"Model:  {MODEL}")
-        output["cache_ttl_test"] = cache_ttl_test_round(client)
+        previous_ttl = output.get("cache_ttl_test")
+        output["cache_ttl_test"] = _keep_good_ttl(
+            cache_ttl_test_round(client), previous_ttl)
         md_path = _capabilities_md_path(out_path)
         with open(out_path, "w") as f:
             json.dump(output, f, indent=2)

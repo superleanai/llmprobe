@@ -80,3 +80,12 @@ def test_load_previous_report(tmp_path):
     assert pi._load_previous_report(str(path)) == prev
     path.write_text("{not json")
     assert pi._load_previous_report(str(path)) == {}
+
+
+def test_failed_cache_ttl_run_keeps_previous_measurement():
+    good = {"ttl_min_seconds": 600, "ttl_max_seconds": None}
+    assert pi._keep_good_ttl({"error": "429"}, good) is good
+    assert pi._keep_good_ttl({"error": "429"}, None) == {"error": "429"}
+    assert pi._keep_good_ttl({"error": "429"}, {"error": "old"}) == {"error": "429"}
+    fresh = {"ttl_min_seconds": 1200}
+    assert pi._keep_good_ttl(fresh, good) is fresh
