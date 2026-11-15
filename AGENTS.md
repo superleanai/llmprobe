@@ -1,10 +1,17 @@
 # Agent instructions for this repository
 
-## Intermediate files
+## File organization
 
-Intermediate files must be added to `.gitignore` and deleted at the end of the
-session. Do not leave or commit generated scratch files, request/response dumps,
-or other temporary outputs.
+Keep temporary files, documentation, and specifications in separate directories:
+
+- Write scratch files, request/response dumps, and other temporary outputs only
+  under `tmp/`. Add new temporary patterns to `.gitignore`, and delete temporary
+  files at the end of the session.
+- Write project notes and other documentation under `docs/`. Keep API reference
+  specifications under `api-specifications/`; do not mix them with temporary
+  files or general notes.
+- Do not create these files in the repository root. Preserve the established
+  `reports/` and `probes/` output paths used by the probe tools.
 
 ## `api-specifications/` is reference documentation
 
