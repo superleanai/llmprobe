@@ -1,5 +1,14 @@
 # Agent instructions for this repository
 
+## Inference endpoints
+
+All endpoint information comes from `inference-db`
+(`~/workspace/prototypes/inference-db`), including the URL, supported API types,
+model parameters, and API-key location. Do not search the web or guess key names
+before consulting it. Use `inference-db list --model <model>` to select an entry
+and `inference-db show <id>` for its complete specification; never print the
+resolved credential.
+
 ## File organization
 
 Keep temporary files, documentation, and specifications in separate directories:

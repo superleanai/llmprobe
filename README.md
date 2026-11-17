@@ -45,6 +45,12 @@ pip install openai lark keyring
 API keys are read from an environment variable or, if unset, from the
 system keyring (`keyring get login2 <key-name>`).
 
+Endpoint URLs, supported API types, model parameters, and key locations are
+specified in [inference-db](../inference-db/README.md). Before probing, select
+an entry with `inference-db list --model <model>` and inspect its full
+specification with `inference-db show <id>`. Do not print credentials returned
+by `inference-db key` or `inference-db resolve`.
+
 ## Usage
 
 ```bash
