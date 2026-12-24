@@ -364,15 +364,21 @@ names are fixed server-side:
 ```
 
 with `x-cursor-agent-allowed-tools: mcp_tool_call`, which strips every built-in.
-The model then reports exactly one tool, and calls it as:
+The harness registers these as *dynamic* tools (observed 2026-12-24 on
+`composer-2.5` and `grok-4.6`): the model knows it can call them through
+`CallDynamicTool`, but is not told which exist, and invents names such as
+`shell-exec`. Declaring them in `RequestContext.tools` does not change that.
+Listing them in the prompt does: name the namespace (the `providerIdentifier`),
+each tool and its JSON schema. The model then calls:
 
 ```json
 {"toolCall": {"mcpToolCall": {"args": {
-    "name": "read_file", "args": {"path": "/etc/hostname"}}}}}
+    "name": "probe-read_file", "toolName": "read_file",
+    "providerIdentifier": "probe", "args": {"path": "/etc/hostname"}}}}}
 ```
 
-The caller's name and arguments survive, nested one level inside the generic
-MCP envelope. Note `mcpTools` is a *message* wrapping the list
+The caller's name survives in `toolName` (`name` carries the provider as a
+prefix), and the arguments are nested one level inside the generic MCP envelope. Note `mcpTools` is a *message* wrapping the list
 (`{"mcpTools": {"mcpTools": [...]}}`); passing a bare array is rejected with
 `cannot decode message agent.v1.McpTools from JSON: array`. Without the header
 the injected tool is merely appended to the 22 built-ins, surfaced as
