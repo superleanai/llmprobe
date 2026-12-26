@@ -243,6 +243,19 @@ def parse_args() -> argparse.Namespace:
                         "capabilities_<model>.json, add/refresh its tdef_test section, "
                         "re-render the markdown, and exit. Implies --tdef-test. "
                         "Requires a previous full probe run.")
+    p.add_argument("--strict-test", action=argparse.BooleanOptionalAction,
+                   dest="strict_test", default=True,
+                   help="Run an extra round that records which optional request fields "
+                        "the endpoint refuses: `user`, `prompt_cache_key`, an unknown key "
+                        "inside a message, and `temperature: 0`, each added alone to a "
+                        "minimal request that is known to pass. On by default; pass "
+                        "--no-strict-test to skip. Use --strict-only to run just this "
+                        "round against an existing report.")
+    p.add_argument("--strict-only", action="store_true", dest="strict_only",
+                   help="Run only the STRICT round: load the existing "
+                        "capabilities_<model>.json, add/refresh its strict_test section, "
+                        "re-render the markdown, and exit. Implies --strict-test. "
+                        "Requires a previous full probe run.")
     p.add_argument("--tdef-responses-base", default=None, dest="tdef_responses_base",
                    help="Base URL of the endpoint's OpenAI Responses surface for TDEF "
                         "(default: --endpoint, i.e. <endpoint>/responses).")
@@ -652,7 +665,7 @@ _RESULT_KEYS = (
     "gram_knowledge_test", "gram_transport_test", "rjson_test",
     "stream_test", "reasoning_test", "agentknit_test", "cache_ttl_test",
     "context_window", "cors_test", "transport_test", "tdef_test",
-    "tmem_test",
+    "tmem_test", "strict_test",
 )
 
 
@@ -4522,6 +4535,146 @@ def tdef_test_round(api_key: str, args: argparse.Namespace) -> dict:
     return result
 
 
+# -- request strictness test (STRICT) ------------------------------------------
+#
+# Agent harnesses add optional fields to every request, and one field that an
+# endpoint refuses fails the whole call. Each request here is a minimal control
+# ({model, messages}) plus exactly one deviation, so a 4xx is attributable to
+# that deviation. The control must pass first: without it a bad key or an
+# unknown model would read as "refuses everything".
+#
+# The control carries no max_tokens, which some models refuse in itself.
+# Acceptance is only acceptance: an endpoint may drop the field silently.
+
+_STRICT_UNKNOWN_KEY = "x_strictness_probe"
+_STRICT_LABELS = {
+    "user":                "`user`",
+    "prompt_cache_key":    "`prompt_cache_key`",
+    "unknown_message_key": "unknown message key",
+    "temperature_0":       "`temperature: 0`",
+}
+# 4xx statuses about the caller or the moment, not about the request's fields.
+_STRICT_NOT_A_REFUSAL = {401, 402, 403, 404, 408, 409, 425}
+_STRICT_RETRY_DELAY = 3
+
+
+def _strict_payloads() -> tuple[dict, dict[str, dict]]:
+    """The control request, and one single-deviation request per tested field."""
+    message = {"role": "user", "content": "Reply with the single word OK."}
+    control: dict = {"model": MODEL, "messages": [message]}
+    if _PROVIDER:
+        control["provider"] = _provider_routing(_PROVIDER)
+    return control, {
+        "user": {**control, "user": "strictness-probe"},
+        "prompt_cache_key": {**control, "prompt_cache_key": "strictness-probe"},
+        "unknown_message_key": {
+            **control, "messages": [{**message, _STRICT_UNKNOWN_KEY: "1"}]},
+        "temperature_0": {**control, "temperature": 0},
+    }
+
+
+def _strict_send(url: str, payload: dict, headers: dict) -> dict:
+    """Send one request and classify it as accepted / refused / inconclusive.
+
+    Raises on 429, so that callers keep the previous report's result.
+    """
+    for attempt in range(2):
+        status, body = _tdef_post(url, payload, headers)
+        _record_observed_provider(body)
+        # Some gateways wrap an upstream error in HTTP 200.
+        if status == 200 and isinstance(body, dict) and body.get("error"):
+            error = body["error"]
+            code = error.get("code") if isinstance(error, dict) else None
+            status = code if isinstance(code, int) else None
+        text = _tdef_error_text(body)
+        if status == 429:
+            raise RuntimeError(f"429 rate limited: {text[:300]}")
+        if status == 200 and isinstance(body, dict) and body.get("choices"):
+            return {"outcome": "accepted", "status": status, "error": None}
+        if (status is not None and 400 <= status < 500
+                and status not in _STRICT_NOT_A_REFUSAL):
+            return {"outcome": "refused", "status": status, "error": text[:500]}
+        if attempt == 0:
+            if status in _STRICT_NOT_A_REFUSAL - {408, 409, 425}:
+                break
+            time.sleep(_STRICT_RETRY_DELAY)
+    return {"outcome": "inconclusive", "status": status, "error": text[:500]}
+
+
+def _strict_cell(strict: dict) -> str:
+    """One-line verdict for the console and the capabilities table."""
+    def names(key: str) -> str:
+        return ", ".join(_STRICT_LABELS.get(f, f) for f in strict.get(key) or [])
+
+    parts = []
+    if strict.get("refused"):
+        parts.append(f"refuses {names('refused')}")
+    if strict.get("accepted"):
+        parts.append(f"accepts {names('accepted')}")
+    if strict.get("inconclusive"):
+        parts.append(f"inconclusive: {names('inconclusive')}")
+    return "; ".join(parts) or "n/a"
+
+
+def strict_test_round(api_key: str) -> dict:
+    """Which optional request fields does the endpoint refuse?"""
+    section("STRICT test -- optional request fields the endpoint refuses")
+    if not ENDPOINT.startswith(("http://", "https://")):
+        print("[strict] skipped: a local --script wrapper is not an HTTP endpoint")
+        return {"error": "STRICT does not apply: the probe target is a local script "
+                         "wrapper, which may rewrite the request before sending it"}
+
+    url = f"{ENDPOINT.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key.strip() else {}
+    control, probes = _strict_payloads()
+
+    base = _strict_send(url, control, headers)
+    if base["outcome"] != "accepted":
+        error = (f"control request without any optional field failed "
+                 f"(HTTP {base['status']}): {base['error']}")
+        print(f"[strict] {error}")
+        return {"error": error}
+
+    fields: dict = {}
+    for name, payload in probes.items():
+        fields[name] = _strict_send(url, payload, headers)
+        r = fields[name]
+        print(f"[strict] {name}: {r['outcome']} (HTTP {r['status']})"
+              + (f" -- {r['error'][:160]}" if r["error"] else ""))
+
+    result: dict = {"fields": fields}
+    for outcome in ("accepted", "refused", "inconclusive"):
+        result[outcome] = [n for n, r in fields.items() if r["outcome"] == outcome]
+    print("\nSTRICT summary: " + _strict_cell(result))
+    return result
+
+
+def _append_strict_section(lines: list[str], output: dict) -> None:
+    heading = "## Request strictness (`STRICT`)"
+    strict = output.get("strict_test")
+    if _capability_absent(output, "strict_test"):
+        _append_no_data_section(lines, heading)
+        return
+    if not strict:
+        return
+    lines.extend([heading, ""])
+    if strict.get("error"):
+        lines.extend([f"Error: {strict['error']}", ""])
+        return
+    lines.extend([
+        "Each field is added alone to a minimal request that the endpoint accepts,",
+        "so a refusal is caused by that field. Accepted does not mean honoured: the",
+        "endpoint may ignore the field.",
+        "",
+        "| Field | Result | HTTP | Error |",
+        "|---|---|---|---|",
+    ])
+    for name, r in (strict.get("fields") or {}).items():
+        lines.append(f"| {_STRICT_LABELS.get(name, name)} | {r['outcome']} | "
+                     f"{r['status'] or '—'} | {_md_escape(r['error'] or '') or '—'} |")
+    lines.append("")
+
+
 # -- markdown report -----------------------------------------------------------
 
 def _md_escape(text: str) -> str:
@@ -4788,6 +4941,15 @@ def render_markdown_report(output: dict) -> str:
         lines.append(f"| `TMEM` | *({_md_escape(tmem_test['error'])})* |")
     else:
         lines.append("| `TMEM` | *(not run — rerun without `--no-tmem-test`)* |")
+    strict_test = output.get("strict_test")
+    if _capability_absent(output, "strict_test"):
+        lines.append(f"| `STRICT` | *({_NO_DATA_NOTE})* |")
+    elif strict_test and strict_test.get("error"):
+        lines.append(f"| `STRICT` | *({_md_escape(strict_test['error'])})* |")
+    elif strict_test:
+        lines.append(f"| `STRICT` | {_strict_cell(strict_test)} |")
+    else:
+        lines.append("| `STRICT` | *(not run — rerun without `--no-strict-test`)* |")
     lines.append("")
 
     ctx = output.get("context_window")
@@ -4922,6 +5084,8 @@ def render_markdown_report(output: dict) -> str:
         lines.append("")
         lines.append(f"Error: {tdef_test['error']}")
         lines.append("")
+
+    _append_strict_section(lines, output)
 
     if _capability_absent(output, "tmem_test"):
         _append_no_data_section(lines, "## Tool-definition memory (`TMEM`)")
@@ -5658,6 +5822,18 @@ def _find_missing_capabilities(output: dict) -> list[str]:
         if tmem_test.get("verdict") == "error":
             problems.append("`TMEM` round could not measure (seed or control leg failed).")
 
+    strict_test = output.get("strict_test")
+    if _capability_absent(output, "strict_test"):
+        problems.append(f"`STRICT`: {_NO_DATA_NOTE}.")
+    elif strict_test is None:
+        problems.append("`STRICT` capability not tested (rerun without --no-strict-test).")
+    elif strict_test.get("error"):
+        problems.append(f"`STRICT` test failed to run: {strict_test['error']}")
+    elif strict_test.get("inconclusive"):
+        problems.append("`STRICT`: no verdict for "
+                        + ", ".join(_STRICT_LABELS.get(f, f)
+                                    for f in strict_test["inconclusive"]) + ".")
+
     return problems
 
 
@@ -5845,6 +6021,32 @@ def main():
         print(f"\nReport written to {out_path} and {md_path}")
         return
 
+    if args.strict_only:
+        if not Path(out_path).exists():
+            sys.exit(f"Cannot run --strict-only: {out_path} does not exist. "
+                     "Run the full probe first.")
+        with open(out_path) as f:
+            output = json.load(f)
+        print(f"Target: {ENDPOINT}")
+        print(f"Model:  {MODEL}")
+        api_key = "" if args.script else get_api_key(args.key_name)
+        try:
+            output["strict_test"] = strict_test_round(api_key)
+        except Exception as e:
+            print(f"\nERROR in STRICT test round: {e}")
+            if _keep_previous_result(e, output, "strict_test"):
+                print("Keeping the previous result")
+            else:
+                output["strict_test"] = {"error": str(e)}
+        output["observed_provider"] = _OBSERVED_PROVIDER or output.get("observed_provider")
+        md_path = _capabilities_md_path(out_path)
+        with open(out_path, "w") as f:
+            json.dump(output, f, indent=2)
+        with open(md_path, "w") as f:
+            f.write(render_markdown_report(output))
+        print(f"\nReport written to {out_path} and {md_path}")
+        return
+
     if args.cache_ttl_only:
         if not Path(out_path).exists():
             sys.exit(f"Cannot run --cache-ttl-only: {out_path} does not exist. "
@@ -5905,6 +6107,7 @@ def main():
         "transport_test":       None,
         "tdef_test":            None,
         "tmem_test":            None,
+        "strict_test":          None,
     }
 
     md_path = _capabilities_md_path(out_path)
@@ -6174,6 +6377,17 @@ def main():
             else:
                 output["tdef_test"] = {"error": str(e)}
                 print(f"\nERROR in TDEF test round: {e}")
+
+    if args.strict_test:
+        try:
+            output["strict_test"] = strict_test_round(api_key)
+        except Exception as e:
+            if _keep_previous_result(e, previous, "strict_test"):
+                output["strict_test"] = previous["strict_test"]
+                print(f"\nERROR in STRICT test round (429): {e} -- keeping previous run's result")
+            else:
+                output["strict_test"] = {"error": str(e)}
+                print(f"\nERROR in STRICT test round: {e}")
 
     save()
 

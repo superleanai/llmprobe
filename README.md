@@ -32,6 +32,7 @@ pinned to one upstream provider of an aggregator nests one level deeper,
 | `H3` | Endpoint advertises `h3` in `alt-svc` and answers QUIC on UDP/443 (versions listed) |
 | `TDEF` | Endpoint honours deferred tool loading (`defer_loading` + tool search) per protocol surface, or silently ignores it |
 | `TMEM` | Tool definitions sent once are remembered on later turns without resending `tools` |
+| `STRICT` | Which optional request fields the endpoint refuses: `user`, `prompt_cache_key`, an unknown message key, `temperature: 0` |
 | Context window | Model's context-window size, recovered from `/models` metadata or the endpoint's own rejection message |
 
 Full definitions, units, and ranges: [CAPABILITIES.md](CAPABILITIES.md).
@@ -134,6 +135,9 @@ layer, and its requests carry no `Authorization`), so an existing report can
 be refreshed any time with `--cors-only --endpoint <base-url>`. The same holds
 for `IPV6`/`H2`/`H3` with `--transport-only`; they are measured from the probe
 host, so a host without an IPv6 route records `IPV6` as untested.
+
+`STRICT` sends five short requests; add it to an existing report with
+`--strict-only`.
 
 Run `python3 probe_inference.py --help` for every flag.
 

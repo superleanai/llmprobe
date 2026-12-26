@@ -325,8 +325,8 @@ Two endpoint-owned sources are tried in order of trust:
 - `CACH` is the only capability that is off by default: measuring a TTL
   takes roughly as long as the TTL itself (a single forward pass, one tick
   of waiting per checkpoint, plus one confirmation checkpoint). Enable it
-  with `--cache-ttl-test`. Unlike every other capability it is
-  informational, not pass/fail, so it never appears in the "Missing
+  with `--cache-ttl-test`. It is informational,
+  not pass/fail, and never appears in the "Missing
   capabilities" section when skipped.
 - `CORS`, `IPV6`, `H2` and `H3` are measured without a model behind them:
   they are properties of the endpoint's network and HTTP layers, not of the
@@ -465,6 +465,35 @@ memory verdict.
 the tool exists (it names it, with arguments), but the endpoint gives it no
 structured channel once `tools` is omitted — the definitions are remembered
 by the *model*, not by the *API surface*.
+
+## `STRICT`
+
+**Capability:** Which optional request fields the endpoint refuses. A client
+that adds one refused field loses the whole call. Reported as `strict_test` in
+the JSON plus a `STRICT` row in the capabilities table and a
+`## Request strictness` section in the Markdown report.
+
+A control request with only `model` and `messages` must pass first; if it
+fails, the round is an `error` with no verdict. Four requests follow, each the
+control plus one deviation:
+
+- `user`: a top-level `user` string
+- `prompt_cache_key`: a top-level `prompt_cache_key` string
+- `unknown_message_key`: an undocumented key (`x_strictness_probe`) inside the
+  user message
+- `temperature_0`: `temperature: 0`, sent even to endpoints for which the other
+  rounds use 1
+
+- **Unit:** one outcome per field, with the HTTP status and the error text
+- **Range:** `accepted` / `refused` (a 4xx about the request, also when wrapped
+  in HTTP 200) / `inconclusive` (5xx, transport, authentication, billing or
+  routing failure)
+- **Source:** `strict_test` (enabled by default; disable with
+  `--no-strict-test`; refresh an existing report with `--strict-only`)
+
+Informational, not pass/fail. `accepted` does not mean honoured: an endpoint
+may drop the field silently. Only the chat completions surface is tested, and
+not through `--script`, because a wrapper may rewrite the request.
 
 ## Provider pinning on aggregators
 
