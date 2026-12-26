@@ -32,6 +32,7 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `TDEF` | **rejected** (openai-completions: error, openai-responses: rejected, anthropic-messages: n/a) |
 | `TMEM` | **remembered** (tool definitions sent once are enough) |
 | `STRICT` | refuses `user`, unknown message key; accepts `prompt_cache_key`, `temperature: 0` |
+| `TPUT` | 158.2 tok/s |
 
 ## Context window
 
@@ -105,6 +106,25 @@ something only a deferred tool can answer.
 | `anthropic-messages` | n/a | — | — | HTTP 404: this protocol surface is not served here |
 
 `native` means the schemas genuinely left the prompt; `accepted-but-ignored` means the field was swallowed and the schemas were billed anyway; `rejected` means the endpoint said so; `n/a` means the surface is not served here.
+
+## Output throughput (`TPUT`)
+
+A reply of a few hundred tokens is streamed with
+`stream_options: {include_usage: true}`. The rate is the completion token
+count the endpoint reports (`usage.completion_tokens`, which includes
+reasoning tokens where there are any) divided by the time between the first
+and the last token, so queueing and prompt processing do not dilute it. A
+rate has no right or wrong value: this section is informational, not
+pass/fail.
+
+| Field | Value |
+|---|---|
+| Output tokens per second | 158.2 |
+| Completion tokens | 797 |
+| of which reasoning tokens | 0 |
+| Time to first token | 0.204s |
+| Generation time | 5.038s |
+| Total time | 5.248s |
 
 ## Request strictness (`STRICT`)
 

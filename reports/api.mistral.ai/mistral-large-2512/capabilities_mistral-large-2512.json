@@ -873,5 +873,21 @@
       "unknown_message_key"
     ],
     "inconclusive": []
+  },
+  "throughput_test": {
+    "throughput_results": {
+      "basic": {
+        "pass": true,
+        "error": null,
+        "completion_tokens": 881,
+        "reasoning_tokens": 0,
+        "time_to_first_token_seconds": 0.315,
+        "generation_seconds": 15.952,
+        "total_seconds": 16.274,
+        "output_tokens_per_second": 55.2
+      }
+    },
+    "throughput_passed": 1,
+    "throughput_total": 1
   }
 }

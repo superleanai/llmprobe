@@ -883,5 +883,21 @@
       "temperature_0"
     ],
     "inconclusive": []
+  },
+  "throughput_test": {
+    "throughput_results": {
+      "basic": {
+        "pass": true,
+        "error": null,
+        "completion_tokens": 2785,
+        "reasoning_tokens": 2065,
+        "time_to_first_token_seconds": 0.276,
+        "generation_seconds": 20.694,
+        "total_seconds": 20.972,
+        "output_tokens_per_second": 134.6
+      }
+    },
+    "throughput_passed": 1,
+    "throughput_total": 1
   }
 }
