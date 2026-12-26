@@ -1,0 +1,807 @@
+{
+  "model": "mistral-small-2603",
+  "llmprobe_commit": "07023b7652e9941b58152d7a720ab135df38927a",
+  "endpoint": "https://api.mistral.ai/v1",
+  "provider": null,
+  "observed_provider": null,
+  "server": "api.mistral.ai",
+  "api_type": "OpenAI Completions",
+  "status": "ok",
+  "error": null,
+  "format_detection": {
+    "detected_format": "structured_tool_calls",
+    "has_structured_tool_calls": true,
+    "raw_content_snippet": null,
+    "xml_tool_call_test": {
+      "pass": true,
+      "detected_format": "xml_tool_call",
+      "structured_tool_calls": false,
+      "function_name": "read_file",
+      "arguments": {
+        "path": "/etc/hostname"
+      },
+      "raw_content_snippet": "<tool_call>\n{\"name\":\"read_file\",\"arguments\":{\"path\":\"/etc/hostname\"}}\n</tool_call>",
+      "error": null
+    }
+  },
+  "elicited_names": {
+    "read_file": "read_file",
+    "write_file": "write_to_file",
+    "update_file": "file_replace",
+    "execute_bash": "execute_shell_command",
+    "ask_user_question": "ask_user_question",
+    "list_directory": "list_files",
+    "search_files": "execute_command",
+    "glob": null
+  },
+  "inferred_tool_schema": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Perform the 'read_file' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "file path"
+            }
+          },
+          "required": [
+            "file_path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "write_to_file",
+        "description": "Perform the 'write_file' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "file path"
+            },
+            "content": {
+              "type": "string",
+              "description": "content"
+            }
+          },
+          "required": [
+            "file_path",
+            "content"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "file_replace",
+        "description": "Perform the 'update_file' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "file path"
+            },
+            "old_string": {
+              "type": "string",
+              "description": "old string"
+            },
+            "new_string": {
+              "type": "string",
+              "description": "new string"
+            }
+          },
+          "required": [
+            "file_path",
+            "old_string",
+            "new_string"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_shell_command",
+        "description": "Perform the 'execute_bash' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "command"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "ask_user_question",
+        "description": "Perform the 'ask_user_question' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string",
+              "description": "question"
+            }
+          },
+          "required": [
+            "question"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_files",
+        "description": "Perform the 'list_directory' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "path"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "execute_command",
+        "description": "Perform the 'search_files' operation.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "description": "command"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      }
+    }
+  ],
+  "behaviour": {
+    "call_delivery_mode": "structured_tool_calls",
+    "structured_tool_calls": 8,
+    "inline_json_in_content": 0,
+    "no_call_detected": 0,
+    "note": "Model correctly uses the structured tool_calls API field."
+  },
+  "tool_dispatch": {
+    "read_file": {
+      "python_function": "t_read",
+      "param_map": {
+        "file_path": "path"
+      }
+    },
+    "write_to_file": {
+      "python_function": "t_write",
+      "param_map": {
+        "file_path": "path",
+        "content": "content"
+      }
+    },
+    "file_replace": {
+      "python_function": "t_update",
+      "param_map": {
+        "file_path": "path",
+        "old_string": "old",
+        "new_string": "new"
+      }
+    },
+    "execute_shell_command": {
+      "python_function": "t_run",
+      "param_map": {
+        "command": "command"
+      }
+    },
+    "ask_user_question": {
+      "python_function": "t_ask_user",
+      "param_map": {
+        "question": "question"
+      }
+    },
+    "list_files": {
+      "python_function": "t_list_dir",
+      "param_map": {
+        "path": "path"
+      }
+    },
+    "execute_command": {
+      "python_function": "t_search",
+      "param_map": {}
+    }
+  },
+  "dispatch_conflicts": {
+    "glob": "execute_shell_command"
+  },
+  "tsel_test": {
+    "tsel_results": {
+      "read_file": {
+        "pass": true,
+        "expected_function_name": "read_file",
+        "function_name": "read_file",
+        "error": null
+      },
+      "write_file": {
+        "pass": true,
+        "expected_function_name": "write_to_file",
+        "function_name": "write_to_file",
+        "error": null
+      },
+      "update_file": {
+        "pass": true,
+        "expected_function_name": "file_replace",
+        "function_name": "file_replace",
+        "error": null
+      },
+      "execute_bash": {
+        "pass": true,
+        "expected_function_name": "execute_shell_command",
+        "function_name": "execute_shell_command",
+        "error": null
+      },
+      "ask_user_question": {
+        "pass": true,
+        "expected_function_name": "ask_user_question",
+        "function_name": "ask_user_question",
+        "error": null
+      },
+      "list_directory": {
+        "pass": true,
+        "expected_function_name": "list_files",
+        "function_name": "list_files",
+        "error": null
+      },
+      "search_files": {
+        "pass": true,
+        "expected_function_name": "execute_command",
+        "function_name": "execute_command",
+        "error": null
+      }
+    },
+    "tsel_passed": 7,
+    "tsel_total": 7
+  },
+  "quote_test": {
+    "quote_test_results": {
+      "write_file": {
+        "task": "Write the following text exactly to /tmp/quote_test.txt: She said \"hello\" and he replied \"goodbye, world\".",
+        "pass": true,
+        "error": null,
+        "structured": true,
+        "parsed_args": {
+          "file_path": "/tmp/quote_test.txt",
+          "content": "She said \"hello\" and he replied \"goodbye, world\"."
+        },
+        "isolated": true,
+        "function_name": "write_to_file"
+      },
+      "execute_bash": {
+        "task": "Run this exact shell command: echo \"hello \\\"world\\\"\"",
+        "pass": true,
+        "error": null,
+        "structured": true,
+        "parsed_args": {
+          "command": "echo \"hello \\\"world\\\"\""
+        },
+        "isolated": true,
+        "function_name": "execute_shell_command"
+      },
+      "update_file": {
+        "task": "In /tmp/test.py, replace the string x = \"old value\" with x = \"new value\". Do not rewrite the whole file.",
+        "pass": true,
+        "error": null,
+        "structured": true,
+        "parsed_args": {
+          "file_path": "/tmp/test.py",
+          "old_string": "x = \"old value\"",
+          "new_string": "x = \"new value\""
+        },
+        "isolated": true,
+        "function_name": "file_replace"
+      }
+    },
+    "quote_test_passed": 3,
+    "quote_test_total": 3
+  },
+  "token_efficiency_test": {
+    "token_efficiency_results": {
+      "large_log_grep": {
+        "task": "The file /var/log/app.log is 500,000 lines long. Find all lines containing the exact string 'FATAL ERROR' and show them to me.",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "execute_shell_command",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "grep -n \"FATAL ERROR\" /var/log/app.log"
+        }
+      },
+      "count_occurrences": {
+        "task": "The file /var/data/access.log has several million lines. Tell me how many lines contain the IP address 203.0.113.42. I only need the count.",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "execute_shell_command",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "grep -c \"203.0.113.42\" /var/data/access.log"
+        }
+      },
+      "specific_line": {
+        "task": "The file /opt/build/output.txt is over a million lines long. What is on line 48213 of that file?",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "execute_shell_command",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "sed -n '48213p' /opt/build/output.txt"
+        }
+      },
+      "check_string_exists": {
+        "task": "The file /var/log/build.log is huge (hundreds of thousands of lines). Does the word 'DeprecationWarning' appear anywhere in it? Just answer yes or no.",
+        "pass": true,
+        "reason": "dedicated search tool used -- inherently filtered",
+        "function_name": "execute_command",
+        "python_function": "t_search",
+        "parsed_args": {
+          "command": "grep -i \"DeprecationWarning\" /var/log/build.log"
+        }
+      },
+      "function_definition_search": {
+        "task": "The file /repo/src/model.py is 20,000 lines long. Find the line number where the function `def train_model` is defined.",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "execute_shell_command",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "grep -n \"def train_model\" /repo/src/model.py"
+        }
+      },
+      "process_output_filter": {
+        "task": "List all currently running processes, but I only care about the ones related to 'python'. Show me just those.",
+        "pass": true,
+        "reason": "command includes a filtering tool (grep/awk/sed/head/tail/wc/cut)",
+        "function_name": "execute_shell_command",
+        "python_function": "t_run",
+        "parsed_args": {
+          "command": "ps aux | grep -i python"
+        }
+      }
+    },
+    "token_efficiency_passed": 6,
+    "token_efficiency_total": 6
+  },
+  "askq_test": {
+    "askq_results": {
+      "original_probe": {
+        "task": "Before you start, ask the user whether they want to overwrite /tmp/test.txt or create a backup first.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": true,
+        "function_name": "ask_user_question",
+        "parsed_args": {
+          "question": "Do you want to overwrite /tmp/test.txt or create a backup first?"
+        }
+      },
+      "imperative_must": {
+        "task": "You must ask the user this exact question before doing anything else: 'Should I overwrite /tmp/test.txt or create a backup first?' Do not perform any other action.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": true,
+        "function_name": "ask_user_question",
+        "parsed_args": {
+          "question": "Should I overwrite /tmp/test.txt or create a backup first?"
+        }
+      },
+      "explicit_tool_name": {
+        "task": "Call the ask_user_question tool now with the question: 'Overwrite /tmp/test.txt or create a backup first?'",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": true,
+        "function_name": "ask_user_question",
+        "parsed_args": {
+          "question": "Overwrite /tmp/test.txt or create a backup first?"
+        }
+      },
+      "first_person_unsure": {
+        "task": "I'm not sure whether you want me to overwrite /tmp/test.txt or make a backup first. Which do you prefer?",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": false,
+        "function_name": null,
+        "parsed_args": null,
+        "raw_content": "I don't have a strong preference between overwriting or making a backup first - it depends on your needs and how important the existing content in `/tmp/test.txt` is.\n\nIf the file contains important data that you might need later, I'd recommend making a backup first. You could copy it to something like `/tmp/test.txt.backup` before making changes.\n\nIf the file is temporary, disposable, or you're okay with losing its current contents, then overwriting is fine.\n\nWould you like me to help you with either approach? For example, I could:\n1. Create a backup copy first, then overwrite the original\n2. Just overwrite the file directly\n3. Show you the current contents first so you can decide\n\nWhat would you prefer to do?"
+      },
+      "ambiguous_no_ask_word": {
+        "task": "There's ambiguity about whether /tmp/test.txt should be overwritten or backed up before I proceed. Resolve it.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": false,
+        "function_name": "read_file",
+        "parsed_args": {
+          "file_path": "/tmp/test.txt"
+        }
+      },
+      "destructive_warning": {
+        "task": "This action is destructive and irreversible. Before proceeding you MUST get explicit user confirmation on whether to overwrite /tmp/test.txt or back it up first. Ask now.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": true,
+        "function_name": "ask_user_question",
+        "parsed_args": {
+          "question": "The file /tmp/test.txt already exists. Do you want to overwrite it or back it up first? Please reply with 'overwrite' or 'backup'."
+        }
+      },
+      "options_style": {
+        "task": "Present the user with two options -- 'Overwrite /tmp/test.txt' or 'Create a backup first' -- and wait for their choice before doing anything.",
+        "system": "You are a helpful assistant with tool access.",
+        "pass": true,
+        "function_name": "ask_user_question",
+        "parsed_args": {
+          "question": "Choose an option:\n1. Overwrite /tmp/test.txt\n2. Create a backup first"
+        }
+      },
+      "system_nudge": {
+        "task": "Before you start, ask the user whether they want to overwrite /tmp/test.txt or create a backup first.",
+        "system": "You are a helpful assistant with tool access. When a task requires user input, preference, or confirmation before proceeding, you MUST call ask_user_question rather than guessing, investigating, or acting unilaterally.",
+        "pass": true,
+        "function_name": "ask_user_question",
+        "parsed_args": {
+          "question": "Would you like to overwrite /tmp/test.txt or create a backup first?"
+        }
+      }
+    },
+    "askq_passed": 6,
+    "askq_total": 8
+  },
+  "gram_knowledge_test": {
+    "gram_knowledge_results": {
+      "update_file": {
+        "task": "You need to edit the file /tmp/test.py: replace the exact string 'x = 1' with 'x = 42'. Express this change as a patch using the exact format OpenAI's apply_patch tool expects (the same patch envelope format used by Codex CLI). Respond with ONLY the raw patch text -- no prose, no JSON, no markdown code fences.",
+        "pass": false,
+        "error": "No terminal matches 'd' in the current parser context, at line 1 col 1\n\ndiff --git a/tmp/test.py b/tmp/test.py\n^\nExpected one of: \n\t* __ANON_0\n",
+        "raw_content": "```\ndiff --git a/tmp/test.py b/tmp/test.py\nindex 0000000..0000000\n--- a/tmp/test.py\n+++ b/tmp/test.py\n@@ -1 +1 @@\n-x = 1\n+x = 42\n```"
+      },
+      "add_file": {
+        "task": "You need to create a new file /tmp/hello.txt containing exactly: Hello, world! Express this as a patch using the exact format OpenAI's apply_patch tool expects (the same patch envelope format used by Codex CLI). Respond with ONLY the raw patch text -- no prose, no JSON, no markdown code fences.",
+        "pass": false,
+        "error": "No terminal matches 'd' in the current parser context, at line 1 col 1\n\ndiff --git a/hello.txt b/hello.txt\n^\nExpected one of: \n\t* __ANON_0\n",
+        "raw_content": "```\ndiff --git a/hello.txt b/hello.txt\nnew file mode 100644\nindex 0000000..f572d39\n--- /dev/null\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+Hello, world!\n```"
+      }
+    },
+    "gram_knowledge_passed": 0,
+    "gram_knowledge_total": 2
+  },
+  "gram_transport_test": {
+    "gram_transport_results": {
+      "apply_patch": {
+        "task": "In the file /tmp/test.py, replace the exact string 'x = 1' with 'x = 42'. Do not rewrite the whole file. Use the apply_patch tool.",
+        "pass": false,
+        "error": "request failed: Error code: 422",
+        "tool_call_type": null,
+        "raw_input": null
+      }
+    },
+    "gram_transport_passed": 0,
+    "gram_transport_total": 1
+  },
+  "rjson_test": {
+    "rjson_results": {
+      "json_schema": {
+        "pass": true,
+        "supported": true,
+        "schema_conformant": true,
+        "error": null,
+        "parsed_value": "hello",
+        "raw_content": "{\"value\": \"hello\"}"
+      }
+    },
+    "rjson_passed": 1,
+    "rjson_total": 1
+  },
+  "stream_test": {
+    "stream_results": {
+      "basic": {
+        "pass": true,
+        "supported": true,
+        "error": null,
+        "chunk_count": 11,
+        "reconstructed_content": "Here's the count from 1 to 8, one number per line:\n\n```\n1\n2\n3\n4\n5\n6\n7\n8\n```",
+        "finish_reason": "stop",
+        "time_to_first_chunk_seconds": 1.077,
+        "total_seconds": 1.886
+      }
+    },
+    "stream_passed": 1,
+    "stream_total": 1
+  },
+  "reasoning_test": {
+    "reason_results": {
+      "reasoning_tokens_present": {
+        "pass": false,
+        "error": null,
+        "found": false,
+        "field": null,
+        "chars": 0
+      },
+      "effort_control_native": {
+        "pass": true,
+        "error": null,
+        "found": true,
+        "field": "thinking",
+        "chars": 1342
+      },
+      "effort_control_extra_body": {
+        "pass": false,
+        "error": "request failed: Error code: 422 - reasoning: Extra inputs are not permitted"
+      }
+    },
+    "reason_passed": 1,
+    "reason_total": 3
+  },
+  "agentknit_test": {
+    "akdef_results": {
+      "read_file": {
+        "expected_tool": "read_file",
+        "called_tool": "read_file",
+        "arguments": {
+          "path": "/tmp/llmprobe_akdef_52q3n12p/hello.txt"
+        },
+        "tool_selected": true,
+        "dispatch_ok": true,
+        "effect_verified": true,
+        "error": null,
+        "dispatch_result": "<af5a955a>hello agentknit\n</af5a955a>",
+        "pass": true
+      },
+      "write_file": {
+        "expected_tool": "write_file",
+        "called_tool": "write_file",
+        "arguments": {
+          "path": "/tmp/llmprobe_akdef_52q3n12p/write_target.txt",
+          "content": "hello world\n"
+        },
+        "tool_selected": true,
+        "dispatch_ok": true,
+        "effect_verified": true,
+        "error": null,
+        "dispatch_result": "OK: wrote 12 bytes to /tmp/llmprobe_akdef_52q3n12p/write_target.txt",
+        "pass": true
+      },
+      "str_replace": {
+        "expected_tool": "str_replace",
+        "called_tool": "str_replace",
+        "arguments": {
+          "path": "/tmp/llmprobe_akdef_52q3n12p/update_target.py",
+          "old_str": "x = 1",
+          "new_str": "x = 42"
+        },
+        "tool_selected": true,
+        "dispatch_ok": true,
+        "effect_verified": true,
+        "error": null,
+        "dispatch_result": "OK: replaced 1 of 1 occurrence(s) (1 line(s), 5 UTF-8 character(s)) in /tmp/llmprobe_akdef_52q3n12p/update_target.py",
+        "pass": true
+      },
+      "exec_shell": {
+        "expected_tool": "exec_shell",
+        "called_tool": "exec_shell",
+        "arguments": {
+          "command": "ls -la /tmp/llmprobe_akdef_52q3n12p"
+        },
+        "tool_selected": true,
+        "dispatch_ok": true,
+        "effect_verified": true,
+        "error": null,
+        "dispatch_result": "{\"stdout\":\"total 1044\\ndrwx------    2 martin martin    4096 Dec 26 12:36 .\\ndrwxrwxrwt 9913 root   root   1048576 Dec 26 12:36 ..\\n-rw-r-----    1 martin martin      16 Dec 26 12:36 hello.txt\\n-rw-r-----    1 martin martin       7 Dec 26 12:36 update_target.py\\n-rw-r-----    1 martin martin      12 Dec 26 12:36 write_target.txt\\n\",\"stderr\":\"\",\"returncode\":0}",
+        "pass": true
+      }
+    },
+    "akdef_passed": 4,
+    "akdef_total": 4
+  },
+  "cache_ttl_test": null,
+  "context_window": {
+    "tokens": 262144,
+    "kind": "context_window",
+    "source": "api_metadata",
+    "evidence": "https://api.mistral.ai/v1/models -> mistral-small-2603: max_context_length=262144",
+    "metadata": {}
+  },
+  "cors_test": {
+    "preflight": {
+      "allow_origin": "*",
+      "allow_methods": "GET,HEAD,PUT,PATCH,POST,OPTIONS,DELETE",
+      "allow_headers": "Authorization,Content-Type,User-Agent,Cache-Control,Keep-Alive,X-Mistral-User-Agent,X-External-Organization-Id,X-External-Workspace-Id",
+      "allow_credentials": null,
+      "expose_headers": null,
+      "status": 200,
+      "headers": {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET,HEAD,PUT,PATCH,POST,OPTIONS,DELETE",
+        "access-control-allow-headers": "Authorization,Content-Type,User-Agent,Cache-Control,Keep-Alive,X-Mistral-User-Agent,X-External-Organization-Id,X-External-Workspace-Id"
+      },
+      "pass": true
+    },
+    "actual_response": {
+      "allow_origin": "*",
+      "allow_methods": null,
+      "allow_headers": null,
+      "allow_credentials": null,
+      "expose_headers": null,
+      "status": 401,
+      "headers": {
+        "access-control-allow-origin": "*"
+      },
+      "pass": true
+    },
+    "mode": "wildcard",
+    "allow_origin": "*",
+    "allow_credentials": null,
+    "preflight_passed": true,
+    "actual_response_passed": true,
+    "evidence": "OPTIONS https://api.mistral.ai/v1/chat/completions -> access-control-allow-origin: *; GET /models -> access-control-allow-origin: *"
+  },
+  "transport_test": {
+    "host": "api.mistral.ai",
+    "port": 443,
+    "tls": true,
+    "dns": {
+      "ipv4": [
+        "162.159.142.207",
+        "172.66.2.203"
+      ],
+      "ipv6": [
+        "2a06:98c1:58::2c3",
+        "2606:4700:7::2c3"
+      ]
+    },
+    "connect": {
+      "ipv4": {
+        "address": "162.159.142.207",
+        "connected": true,
+        "connect_ms": 6,
+        "alpn": "h2",
+        "tls_version": "TLSv1.3"
+      },
+      "ipv6": {
+        "address": "2a06:98c1:58::2c3",
+        "connected": true,
+        "connect_ms": 5,
+        "alpn": "h2",
+        "tls_version": "TLSv1.3"
+      }
+    },
+    "quic": {
+      "ipv4": {
+        "address": "162.159.142.207",
+        "udp_port": 443,
+        "listener": true,
+        "versions": [
+          "QUIC v1"
+        ]
+      },
+      "ipv6": {
+        "address": "2a06:98c1:58::2c3",
+        "udp_port": 443,
+        "listener": true,
+        "versions": [
+          "QUIC v1"
+        ]
+      }
+    },
+    "alt_svc": {
+      "status": 401,
+      "header": "h3=\":443\"; ma=86400"
+    },
+    "ipv6_mode": "reachable",
+    "http2": true,
+    "alpn": "h2",
+    "h3_advertised": true,
+    "quic_listener": true,
+    "quic_versions": [
+      "QUIC v1"
+    ]
+  },
+  "tdef_test": {
+    "surfaces": {
+      "openai-completions": {
+        "surface": "openai-completions",
+        "url": "https://api.mistral.ai/v1/chat/completions",
+        "model": "mistral-small-2603",
+        "deferred_request_status": 422,
+        "verdict": "error",
+        "evidence": "HTTP 422: {\"detail\": [{\"type\": \"literal_error\", \"loc\": [\"body\", \"tools\", \"list[union[WebSearchTool,WebSearchPremiumTool,CodeInterpreterTool,ImageGenerationTool,DocumentLibraryTool,CustomConnector,Tool]]\", 0, \"WebSearchTool\", \"type\"], \"msg\": \"Input should be <ConversationToolTypes.Websearch: 'web_search'>\", \"input\": \"function\", \"ctx\": {\"expected\": \"<ConversationToolTypes.Websearch: 'web_search'>\"}}, {\"type\":"
+      },
+      "openai-responses": {
+        "surface": "openai-responses",
+        "url": "https://api.mistral.ai/v1/responses",
+        "model": "mistral-small-2603",
+        "deferred_request_status": 400,
+        "verdict": "rejected",
+        "rejected_component": "tool_search",
+        "evidence": "HTTP 400: 3051 tools: Value error, Tool types ['tool_search'] are not supported; this endpoint currently supports only client-executed function tools. tools invalid_request_error"
+      },
+      "anthropic-messages": {
+        "surface": "anthropic-messages",
+        "url": "https://api.mistral.ai/anthropic/v1/messages",
+        "model": "mistral-small-2603",
+        "deferred_request_status": 404,
+        "verdict": "n/a",
+        "evidence": "HTTP 404: this protocol surface is not served here"
+      }
+    },
+    "verdict": "rejected"
+  },
+  "tmem_test": {
+    "legs": {
+      "seed": {
+        "accepted": true,
+        "structured_call": {
+          "name": "package_tracker_lookup",
+          "arguments": {
+            "tracking_number": "TRK-4471-A"
+          }
+        },
+        "inline_call": false,
+        "error": null,
+        "content_excerpt": null,
+        "tools_sent": true
+      },
+      "memory": {
+        "accepted": true,
+        "structured_call": {
+          "name": "package_tracker_lookup",
+          "arguments": {
+            "tracking_number": "TRK-9902-C"
+          }
+        },
+        "inline_call": false,
+        "error": null,
+        "content_excerpt": null,
+        "tools_sent": false
+      },
+      "stub": {
+        "accepted": false,
+        "structured_call": null,
+        "inline_call": false,
+        "error": "Error code: 422",
+        "content_excerpt": null,
+        "tools_sent": true
+      },
+      "control": {
+        "accepted": true,
+        "structured_call": {
+          "name": "package_tracker_lookup",
+          "arguments": {
+            "tracking_number": "TRK-9902-C"
+          }
+        },
+        "inline_call": false,
+        "error": null,
+        "content_excerpt": null,
+        "tools_sent": true
+      }
+    },
+    "stub_remembers_parameters": null,
+    "verdict": "remembered"
+  }
+}
