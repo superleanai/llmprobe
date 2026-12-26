@@ -87,8 +87,8 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Probe a model's preferred tool names/parameters.")
     p.add_argument("--endpoint", default=None, help="OpenAI-compatible base URL")
     p.add_argument("--model",    default=None, help="Model ID")
-    p.add_argument("--key-name", default="OPENROUTER_API_KEY", dest="key_name",
-                   help="Env-var name / keyring slot holding the API key (default: OPENROUTER_API_KEY).")
+    p.add_argument("--key-name", default="INFERENCE_API_KEY", dest="key_name",
+                   help="Env-var name / keyring slot holding the API key (default: INFERENCE_API_KEY).")
     p.add_argument("--output",   default=None, help="Output JSON file (default: reports/<server>/<model>/capabilities_<model>.json)")
     p.add_argument("--quick-summary", action="store_true", dest="quick_summary",
                    help="Read reports/<server>/<model>/capabilities_*.json files and list models with native "
@@ -322,7 +322,7 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def get_api_key(key_name: str = "OPENROUTER_API_KEY") -> str:
+def get_api_key(key_name: str = "INFERENCE_API_KEY") -> str:
     key = os.environ.get(key_name)
     if key:
         return key

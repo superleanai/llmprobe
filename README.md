@@ -43,8 +43,9 @@ Full definitions, units, and ranges: [CAPABILITIES.md](CAPABILITIES.md).
 pip install openai lark keyring
 ```
 
-API keys are read from an environment variable or, if unset, from the
-system keyring (`keyring get login2 <key-name>`).
+The API key is read from the environment variable `INFERENCE_API_KEY` or, if
+unset, from the system keyring (`keyring get login2 INFERENCE_API_KEY`).
+`--key-name` selects another name.
 
 Endpoint URLs, supported API types, model parameters, and key locations are
 specified in [inference-db](../inference-db/README.md). Before probing, select
@@ -77,7 +78,7 @@ python3 probe_inference.py --model deepseek/deepseek-v4.1-flash --list-providers
 python3 probe_inference.py \
   --endpoint https://openrouter.ai/api/v1 \
   --model deepseek/deepseek-v4.1-flash \
-  --key-name OPENROUTER_API_KEY \
+  --key-name INFERENCE_API_KEY \
   --provider fireworks
 ```
 
