@@ -840,5 +840,38 @@
     },
     "stub_remembers_parameters": null,
     "verdict": "remembered"
+  },
+  "strict_test": {
+    "fields": {
+      "user": {
+        "outcome": "refused",
+        "status": 422,
+        "error": "user: Extra inputs are not permitted"
+      },
+      "prompt_cache_key": {
+        "outcome": "accepted",
+        "status": 200,
+        "error": null
+      },
+      "unknown_message_key": {
+        "outcome": "refused",
+        "status": 422,
+        "error": "{\"detail\": [{\"type\": \"extra_forbidden\", \"loc\": [\"body\", \"messages\", 0, \"user\", \"x_strictness_probe\"], \"msg\": \"Extra inputs are not permitted\", \"input\": \"1\"}]}"
+      },
+      "temperature_0": {
+        "outcome": "accepted",
+        "status": 200,
+        "error": null
+      }
+    },
+    "accepted": [
+      "prompt_cache_key",
+      "temperature_0"
+    ],
+    "refused": [
+      "user",
+      "unknown_message_key"
+    ],
+    "inconclusive": []
   }
 }

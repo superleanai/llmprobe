@@ -31,6 +31,7 @@ See `CAPABILITIES.md` for what each codename measures, its unit, and its range.
 | `H3` | yes (`alt-svc` h3; QUIC on UDP/443: QUIC v1) |
 | `TDEF` | **rejected** (openai-completions: error, openai-responses: rejected, anthropic-messages: n/a) |
 | `TMEM` | **remembered** (tool definitions sent once are enough) |
+| `STRICT` | refuses `user`, unknown message key, `temperature: 0`; accepts `prompt_cache_key` |
 
 ## Context window
 
@@ -104,6 +105,19 @@ something only a deferred tool can answer.
 | `anthropic-messages` | n/a | — | — | HTTP 404: this protocol surface is not served here |
 
 `native` means the schemas genuinely left the prompt; `accepted-but-ignored` means the field was swallowed and the schemas were billed anyway; `rejected` means the endpoint said so; `n/a` means the surface is not served here.
+
+## Request strictness (`STRICT`)
+
+Each field is added alone to a minimal request that the endpoint accepts,
+so a refusal is caused by that field. Accepted does not mean honoured: the
+endpoint may ignore the field.
+
+| Field | Result | HTTP | Error |
+|---|---|---|---|
+| `user` | refused | 422 | user: Extra inputs are not permitted |
+| `prompt_cache_key` | accepted | 200 | — |
+| unknown message key | refused | 422 | {"detail": [{"type": "extra_forbidden", "loc": ["body", "messages", 0, "user", "x_strictness_probe"], "msg": "Extra inputs are not permitted", "input": "1"}]} |
+| `temperature: 0` | refused | 400 | temperature is controlled by reasoning_effort for this model; omit it or use 1.0. |
 
 ## Tool-definition memory (`TMEM`)
 

@@ -842,5 +842,38 @@
     },
     "stub_remembers_parameters": null,
     "verdict": "remembered"
+  },
+  "strict_test": {
+    "fields": {
+      "user": {
+        "outcome": "refused",
+        "status": 422,
+        "error": "user: Extra inputs are not permitted"
+      },
+      "prompt_cache_key": {
+        "outcome": "accepted",
+        "status": 200,
+        "error": null
+      },
+      "unknown_message_key": {
+        "outcome": "refused",
+        "status": 422,
+        "error": "{\"detail\": [{\"type\": \"extra_forbidden\", \"loc\": [\"body\", \"messages\", 0, \"user\", \"x_strictness_probe\"], \"msg\": \"Extra inputs are not permitted\", \"input\": \"1\"}]}"
+      },
+      "temperature_0": {
+        "outcome": "refused",
+        "status": 400,
+        "error": "temperature is controlled by reasoning_effort for this model; omit it or use 1.0."
+      }
+    },
+    "accepted": [
+      "prompt_cache_key"
+    ],
+    "refused": [
+      "user",
+      "unknown_message_key",
+      "temperature_0"
+    ],
+    "inconclusive": []
   }
 }
