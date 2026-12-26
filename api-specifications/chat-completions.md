@@ -48,17 +48,17 @@ Universally accepted:
 | `model` | string | Required. |
 | `messages` | array | Required. See [Messages](#messages). |
 | `max_tokens` | int | Cap on the completion. Deprecated upstream in favour of `max_completion_tokens`, but still the portable spelling. |
-| `temperature` | number | 0–2. See the Kimi quirk in Part 2. |
+| `temperature` | number | 0–2. Some models permit only 1: see [Temperature](#temperature). |
 | `top_p` | number | Nucleus sampling. |
 | `stream` | bool | See [Streaming](#streaming). |
 | `stop` | string \| array | Up to 4 stop sequences. |
 | `tools` | array | See [Tools](#tools). |
 | `tool_choice` | string \| object | `"auto"` \| `"none"` \| `"required"` \| `{"type":"function","function":{"name":...}}`. |
 
-Accepted-but-unreliable across providers: `n`, `seed`, `logprobs`,
-`top_logprobs`, `frequency_penalty`, `presence_penalty`,
-`parallel_tool_calls`, `response_format`, `reasoning_effort`, `user`. None of
-these should be assumed portable; several are in Part 2.
+Not portable, because a provider may refuse or ignore them: `n`, `seed`,
+`logprobs`, `top_logprobs`, `frequency_penalty`, `presence_penalty`,
+`parallel_tool_calls`, `response_format`, `reasoning_effort`, `user`. Several
+are in Part 2.
 
 ### Messages
 
@@ -253,6 +253,30 @@ Rule of thumb: any optional field must be verified by its *effect* — token
 counts, response shape, observable behaviour — never by the absence of an
 error.
 
+### Unknown fields: Mistral refuses them
+
+`api.mistral.ai/v1` validates the request against a closed schema: a field it
+does not define fails the whole call with a `422`. Each field below was added
+alone to a request with only `model` and `messages`, which succeeds. All 14
+models tested behave the same, including the GLM and DeepSeek models served
+there.
+
+| Added field | Result |
+|---|---|
+| top-level `user` | `422`, `user: Extra inputs are not permitted` |
+| an undefined key inside a message (here `x_strictness_probe`) | `422`, body below |
+| top-level `prompt_cache_key` | `200` |
+
+```json
+{"detail": [{"type": "extra_forbidden",
+             "loc": ["body", "messages", 0, "user", "x_strictness_probe"],
+             "msg": "Extra inputs are not permitted", "input": "1"}]}
+```
+
+In `loc`, `user` is the role of the offending message and the last element is
+the refused key. A client that stores its own bookkeeping keys in the message
+history must strip them before sending.
+
 ### Tool types beyond `function`
 
 OpenAI's GPT-5 family added
@@ -355,6 +379,11 @@ the setting changed anything.
 `api.kimi.com/coding/*` **permits only its default temperature of 1**. A client
 that standardises on `temperature: 0` for reproducibility must carve out an
 exception for it.
+
+`api.mistral.ai/v1` permits only 1 for `mistral-5-flash` and `mistral-5-nano`.
+`temperature: 0` returns `400` with `temperature is controlled by
+reasoning_effort for this model; omit it or use 1.0.` The 12 other models tested
+there accept 0.
 
 The OpenAI Codex backend rejects `temperature` outright with `Unsupported
 parameter` on its gpt-5.x reasoning models.
