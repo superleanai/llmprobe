@@ -65,6 +65,19 @@ _PROVIDER: str | None = None
 # Extra request headers (--header) some gateways demand on every call, e.g.
 # GitHub Copilot's Copilot-Integration-Id.
 _EXTRA_HEADERS: dict[str, str] = {}
+
+# Cloudflare-fronted endpoints refuse urllib's default User-Agent with
+# 403 `error code: 1010`, which would read as a result about the endpoint.
+_USER_AGENT = "api-probe/1.0"
+
+
+def _urlopen(req: urllib.request.Request, timeout: float):
+    """urlopen naming a client, unless --header already sets a User-Agent."""
+    if not req.has_header("User-agent"):
+        req.add_header("User-Agent", _USER_AGENT)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 _OBSERVED_PROVIDER: str | None = None
 # Upstream URL last reported by a `script:` wrapper (see _script_upstream).
 _SCRIPT_UPSTREAM: str | None = None
@@ -3073,7 +3086,7 @@ def _ctx_fetch_models() -> dict | None:
                 headers["Authorization"] = f"Bearer {key}"
         url = ENDPOINT.rstrip("/") + "/models"
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=60) as response:
+        with _urlopen(req, timeout=60) as response:
             data = json.load(response)
         return data if isinstance(data, dict) else None
     except Exception:
@@ -3234,7 +3247,7 @@ def _cors_probe_url(path: str) -> str:
 def _cors_send(req: urllib.request.Request) -> tuple[int | None, object]:
     """One HTTP request that never raises; status is None on a transport error."""
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with _urlopen(req, timeout=30) as resp:
             return resp.status, resp.headers
     except urllib.error.HTTPError as e:
         # A preflight answered with 4xx/5xx still carries its headers, and that
@@ -4121,7 +4134,7 @@ def _tdef_post(url: str, payload: dict, headers: dict) -> tuple[int | None, obje
         url, method="POST", data=json.dumps(payload).encode(),
         headers=dict(_EXTRA_HEADERS, **headers, **{"Content-Type": "application/json"}))
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with _urlopen(req, timeout=120) as resp:
             body = resp.read().decode("utf-8", "replace")
             status = resp.status
     except urllib.error.HTTPError as e:

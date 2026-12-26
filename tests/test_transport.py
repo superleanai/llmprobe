@@ -118,3 +118,25 @@ def test_report_old_json_has_no_data_and_script_target_errors(monkeypatch):
     monkeypatch.setattr(pi, "ENDPOINT", "/usr/local/bin/wrapper.py")
     err = pi.transport_test_round()
     assert "does not apply" in err["error"]
+
+
+def test_raw_requests_name_a_client(monkeypatch):
+    """Cloudflare answers 403 `error code: 1010` to urllib's default User-Agent."""
+    seen = []
+
+    def urlopen(req, timeout):
+        seen.append(req.get_header("User-agent"))
+        raise OSError("offline")
+
+    monkeypatch.setattr(pi.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(pi, "ENDPOINT", "https://x.example/v1")
+    monkeypatch.setattr(pi, "_EXTRA_HEADERS", {})
+    pi._tdef_post("https://x.example/v1/chat/completions", {}, {})
+    pi._cors_run()
+    pi._transport_alt_svc()
+    assert seen == [pi._USER_AGENT] * 4
+
+    seen.clear()
+    monkeypatch.setattr(pi, "_EXTRA_HEADERS", {"user-agent": "mine/1"})
+    pi._tdef_post("https://x.example/v1/chat/completions", {}, {})
+    assert seen == ["mine/1"]
