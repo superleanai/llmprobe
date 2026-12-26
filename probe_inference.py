@@ -270,6 +270,20 @@ def parse_args() -> argparse.Namespace:
                         "capabilities_<model>.json, add/refresh its strict_test section, "
                         "re-render the markdown, and exit. Implies --strict-test. "
                         "Requires a previous full probe run.")
+    p.add_argument("--throughput-test", action=argparse.BooleanOptionalAction,
+                   dest="throughput_test", default=True,
+                   help="Run an extra round that measures output throughput: a long "
+                        "reply is streamed with stream_options.include_usage and the "
+                        "reported completion tokens are divided by the time between the "
+                        "first and the last token. Informational, not pass/fail. On by "
+                        "default; pass --no-throughput-test to skip. Use "
+                        "--throughput-only to run just this round against an existing "
+                        "report.")
+    p.add_argument("--throughput-only", action="store_true", dest="throughput_only",
+                   help="Run only the TPUT throughput round: load the existing "
+                        "capabilities_<model>.json, add/refresh its throughput_test "
+                        "section, re-render the markdown, and exit. Implies "
+                        "--throughput-test. Requires a previous full probe run.")
     p.add_argument("--tdef-responses-base", default=None, dest="tdef_responses_base",
                    help="Base URL of the endpoint's OpenAI Responses surface for TDEF "
                         "(default: --endpoint, i.e. <endpoint>/responses).")
@@ -679,7 +693,7 @@ _RESULT_KEYS = (
     "gram_knowledge_test", "gram_transport_test", "rjson_test",
     "stream_test", "reasoning_test", "agentknit_test", "cache_ttl_test",
     "context_window", "cors_test", "transport_test", "tdef_test",
-    "tmem_test", "strict_test",
+    "tmem_test", "strict_test", "throughput_test",
 )
 
 
@@ -2346,6 +2360,111 @@ def stream_test_round(client: openai.OpenAI) -> dict:
     passed = 1 if entry["pass"] else 0
     print(f"\nSTRM summary: {passed}/1 passed")
     return {"stream_results": {"basic": entry}, "stream_passed": passed, "stream_total": 1}
+
+
+# -- TPUT test -----------------------------------------------------------------
+#
+# Measures how fast the endpoint generates output: completion tokens per
+# second over the generation phase of a streamed reply. The rate is the
+# token count the endpoint itself reports (`usage.completion_tokens`, which
+# includes reasoning tokens where there are any) divided by the time between
+# the first and the last token, so time to first token -- queueing and prompt
+# processing -- does not dilute it. A long enough reply is asked for that
+# the interval is worth dividing by. Informational: a rate has no right or
+# wrong value, so PASS only means a rate could be computed.
+
+_TPUT_TASK = ("Write a story of about 600 words about a lighthouse keeper who "
+              "finds a message in a bottle.")
+_TPUT_MIN_TOKENS = 64
+
+
+def _tput_usage(chunk) -> dict:
+    """The token counts a chunk reports, or None when it reports none."""
+    usage = getattr(chunk, "usage", None)
+    if not usage:
+        return None
+    completion = getattr(usage, "completion_tokens", None)
+    if not isinstance(completion, int) or completion <= 0:
+        return None
+    details = getattr(usage, "completion_tokens_details", None)
+    reasoning = getattr(details, "reasoning_tokens", None) if details else None
+    return {"completion_tokens": completion,
+            "reasoning_tokens": reasoning if isinstance(reasoning, int) else None}
+
+
+def throughput_test_round(client: openai.OpenAI) -> dict:
+    section("TPUT test -- output tokens per second")
+    print("\nStreams a long reply with stream_options.include_usage and divides the")
+    print("reported completion tokens by the time between the first and the last")
+    print("token. Informational: PASS means a rate could be computed.\n")
+
+    messages = [{"role": "user", "content": _TPUT_TASK}]
+    entry: dict = {
+        "pass": False, "error": None,
+        "completion_tokens": None, "reasoning_tokens": None,
+        "time_to_first_token_seconds": None, "generation_seconds": None,
+        "total_seconds": None, "output_tokens_per_second": None,
+    }
+    t0 = time.monotonic()
+    try:
+        stream = client.chat.completions.create(
+            model=MODEL, messages=messages, temperature=_probe_temperature(), timeout=300,
+            stream=True, stream_options={"include_usage": True},
+        )
+        first_t = last_t = None
+        usage = None
+        for chunk in stream:
+            now = time.monotonic() - t0
+            if _tput_usage(chunk):
+                usage = _tput_usage(chunk)
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if not delta or not (getattr(delta, "content", None) or getattr(delta, "thinking", None)):
+                continue
+            if first_t is None:
+                first_t = now
+            last_t = now
+        if usage is None:
+            entry["error"] = ("the endpoint reported no token count: no chunk carried "
+                              "`usage.completion_tokens` (stream_options.include_usage "
+                              "may be ignored)")
+        elif first_t is None or last_t is None or last_t <= first_t:
+            entry["error"] = ("the reply arrived in a single token chunk: no interval "
+                              "to divide by")
+        elif usage["completion_tokens"] < _TPUT_MIN_TOKENS:
+            entry["error"] = (f"the reply was only {usage['completion_tokens']} tokens long: "
+                              f"too short for a stable rate (minimum {_TPUT_MIN_TOKENS})")
+        else:
+            entry["pass"] = True
+    except Exception as e:
+        entry["error"] = f"request failed: {str(e)[:500]}"
+        print(f"[tput] FAIL -- {entry['error']}")
+        return {"throughput_results": {"basic": entry}, "throughput_passed": 0, "throughput_total": 1}
+
+    total_t = time.monotonic() - t0
+    entry["completion_tokens"]           = usage["completion_tokens"] if usage else None
+    entry["reasoning_tokens"]            = usage["reasoning_tokens"] if usage else None
+    entry["time_to_first_token_seconds"] = round(first_t, 3) if first_t is not None else None
+    entry["generation_seconds"]          = (round(last_t - first_t, 3)
+                                            if first_t is not None and last_t is not None else None)
+    entry["total_seconds"]               = round(total_t, 3)
+    if entry["pass"]:
+        entry["output_tokens_per_second"] = round(usage["completion_tokens"] / (last_t - first_t), 1)
+    if _PROBE_DIR is not None:
+        with open(_PROBE_DIR / "throughput_basic.json", "w") as f:
+            json.dump({"label": "throughput_basic", "messages": messages, **entry}, f, indent=2)
+
+    if entry["pass"]:
+        print(f"[tput] PASS -- {entry['completion_tokens']} tokens in "
+              f"{entry['generation_seconds']}s = {entry['output_tokens_per_second']} tok/s "
+              f"(first token at {entry['time_to_first_token_seconds']}s, "
+              f"total {entry['total_seconds']}s)")
+    else:
+        print(f"[tput] no rate -- {entry['error']}")
+    print(f"\nTPUT summary: {1 if entry['pass'] else 0}/1 measured")
+    return {"throughput_results": {"basic": entry}, "throughput_passed": 1 if entry["pass"] else 0,
+            "throughput_total": 1}
 
 
 # -- REASN test ------------------------------------------------------------------
@@ -4689,6 +4808,51 @@ def _append_strict_section(lines: list[str], output: dict) -> None:
     lines.append("")
 
 
+def _tput_cell(throughput: dict) -> str:
+    """One-line throughput value for the capabilities table."""
+    r = (throughput.get("throughput_results") or {}).get("basic") or {}
+    rate = r.get("output_tokens_per_second")
+    if rate is None:
+        return "no rate — " + _md_escape(r.get("error") or "not measured")
+    return f"{rate} tok/s"
+
+
+def _append_throughput_section(lines: list[str], output: dict) -> None:
+    heading = "## Output throughput (`TPUT`)"
+    throughput = output.get("throughput_test")
+    if _capability_absent(output, "throughput_test"):
+        _append_no_data_section(lines, heading)
+        return
+    if not throughput:
+        return
+    lines.extend([heading, ""])
+    if throughput.get("error"):
+        lines.extend([f"Error: {throughput['error']}", ""])
+        return
+    r = (throughput.get("throughput_results") or {}).get("basic") or {}
+    lines.extend([
+        "A reply of a few hundred tokens is streamed with",
+        "`stream_options: {include_usage: true}`. The rate is the completion token",
+        "count the endpoint reports (`usage.completion_tokens`, which includes",
+        "reasoning tokens where there are any) divided by the time between the first",
+        "and the last token, so queueing and prompt processing do not dilute it. A",
+        "rate has no right or wrong value: this section is informational, not",
+        "pass/fail.",
+        "",
+        "| Field | Value |",
+        "|---|---|",
+        f"| Output tokens per second | {r.get('output_tokens_per_second') if r.get('output_tokens_per_second') is not None else '—'} |",
+        f"| Completion tokens | {r.get('completion_tokens') if r.get('completion_tokens') is not None else '—'} |",
+        f"| of which reasoning tokens | {r.get('reasoning_tokens') if r.get('reasoning_tokens') is not None else '—'} |",
+        f"| Time to first token | {r.get('time_to_first_token_seconds') if r.get('time_to_first_token_seconds') is not None else '—'}s |",
+        f"| Generation time | {r.get('generation_seconds') if r.get('generation_seconds') is not None else '—'}s |",
+        f"| Total time | {r.get('total_seconds') if r.get('total_seconds') is not None else '—'}s |",
+    ])
+    if r.get("error"):
+        lines.append(f"| Note | {_md_escape(r['error'])} |")
+    lines.append("")
+
+
 # -- markdown report -----------------------------------------------------------
 
 def _md_escape(text: str) -> str:
@@ -4964,6 +5128,15 @@ def render_markdown_report(output: dict) -> str:
         lines.append(f"| `STRICT` | {_strict_cell(strict_test)} |")
     else:
         lines.append("| `STRICT` | *(not run — rerun without `--no-strict-test`)* |")
+    throughput_test = output.get("throughput_test")
+    if _capability_absent(output, "throughput_test"):
+        lines.append(f"| `TPUT` | *({_NO_DATA_NOTE})* |")
+    elif throughput_test and throughput_test.get("error"):
+        lines.append(f"| `TPUT` | *({_md_escape(throughput_test['error'])})* |")
+    elif throughput_test:
+        lines.append(f"| `TPUT` | {_tput_cell(throughput_test)} |")
+    else:
+        lines.append("| `TPUT` | *(not run — rerun without `--throughput-test`)* |")
     lines.append("")
 
     ctx = output.get("context_window")
@@ -5098,6 +5271,8 @@ def render_markdown_report(output: dict) -> str:
         lines.append("")
         lines.append(f"Error: {tdef_test['error']}")
         lines.append("")
+
+    _append_throughput_section(lines, output)
 
     _append_strict_section(lines, output)
 
@@ -5848,6 +6023,18 @@ def _find_missing_capabilities(output: dict) -> list[str]:
                         + ", ".join(_STRICT_LABELS.get(f, f)
                                     for f in strict_test["inconclusive"]) + ".")
 
+    throughput_test = output.get("throughput_test")
+    if _capability_absent(output, "throughput_test"):
+        problems.append(f"`TPUT`: {_NO_DATA_NOTE}.")
+    elif throughput_test is None:
+        problems.append("`TPUT` capability not tested (rerun without --no-throughput-test).")
+    elif throughput_test.get("error"):
+        problems.append(f"`TPUT` test failed to run: {throughput_test['error']}")
+    elif not throughput_test.get("throughput_passed"):
+        problems.append("`TPUT`: no rate -- " + _md_escape(
+            ((throughput_test.get("throughput_results") or {}).get("basic") or {}).get("error")
+            or "not measured") + ".")
+
     return problems
 
 
@@ -6065,6 +6252,35 @@ def main():
         print(f"\nReport written to {out_path} and {md_path}")
         return
 
+    if args.throughput_only:
+        if not Path(out_path).exists():
+            sys.exit(f"Cannot run --throughput-only: {out_path} does not exist. "
+                     "Run the full probe first.")
+        _init_probe_dir(safe_model)
+        with open(out_path) as f:
+            output = json.load(f)
+        if args.script:
+            client = ScriptClient(args.script)
+        else:
+            api_key = get_api_key(args.key_name)
+            client  = make_client(api_key)
+        print(f"Target: {ENDPOINT}")
+        print(f"Model:  {MODEL}")
+        try:
+            output["throughput_test"] = throughput_test_round(client)
+        except Exception as e:
+            if _keep_previous_result(e, output, "throughput_test"):
+                print("Keeping the previous result")
+            else:
+                output["throughput_test"] = {"error": str(e)}
+        md_path = _capabilities_md_path(out_path)
+        with open(out_path, "w") as f:
+            json.dump(output, f, indent=2)
+        with open(md_path, "w") as f:
+            f.write(render_markdown_report(output))
+        print(f"\nReport written to {out_path} and {md_path}")
+        return
+
     if args.cache_ttl_only:
         if not Path(out_path).exists():
             sys.exit(f"Cannot run --cache-ttl-only: {out_path} does not exist. "
@@ -6126,6 +6342,7 @@ def main():
         "tdef_test":            None,
         "tmem_test":            None,
         "strict_test":          None,
+        "throughput_test":      None,
     }
 
     md_path = _capabilities_md_path(out_path)
@@ -6406,6 +6623,17 @@ def main():
             else:
                 output["strict_test"] = {"error": str(e)}
                 print(f"\nERROR in STRICT test round: {e}")
+
+    if args.throughput_test:
+        try:
+            output["throughput_test"] = throughput_test_round(client)
+        except Exception as e:
+            if _keep_previous_result(e, previous, "throughput_test"):
+                output["throughput_test"] = previous["throughput_test"]
+                print(f"\nERROR in TPUT test round (429): {e} -- keeping previous run's result")
+            else:
+                output["throughput_test"] = {"error": str(e)}
+                print(f"\nERROR in TPUT test round: {e}")
 
     save()
 

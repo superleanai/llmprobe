@@ -33,6 +33,7 @@ pinned to one upstream provider of an aggregator nests one level deeper,
 | `TDEF` | Endpoint honours deferred tool loading (`defer_loading` + tool search) per protocol surface, or silently ignores it |
 | `TMEM` | Tool definitions sent once are remembered on later turns without resending `tools` |
 | `STRICT` | Which optional request fields the endpoint refuses: `user`, `prompt_cache_key`, an unknown message key, `temperature: 0` |
+| `TPUT` | Output tokens per second, from the endpoint's own token count over the generation phase of a streamed reply |
 | Context window | Model's context-window size, recovered from `/models` metadata or the endpoint's own rejection message |
 
 Full definitions, units, and ranges: [CAPABILITIES.md](CAPABILITIES.md).

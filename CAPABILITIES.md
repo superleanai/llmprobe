@@ -495,6 +495,23 @@ Informational, not pass/fail. `accepted` does not mean honoured: an endpoint
 may drop the field silently. Only the chat completions surface is tested, and
 not through `--script`, because a wrapper may rewrite the request.
 
+## `TPUT`
+
+**Capability:** How fast the endpoint generates output, in tokens per
+second. A reply of a few hundred tokens is streamed with
+`stream_options: {include_usage: true}`; the rate is the completion token
+count the endpoint reports (`usage.completion_tokens`, which includes
+reasoning tokens where there are any) divided by the time between the first
+and the last token, so queueing and prompt processing do not dilute it.
+
+- **Unit:** output tokens per second
+- **Range:** 0 to ∞; informational, not pass/fail. `throughput_passed` is 1
+  when a rate could be computed and 0 when the endpoint reported no token
+  count, answered in a single token chunk, or answered with fewer than 64
+  tokens.
+- **Source:** `throughput_test` (enabled by default; disable with
+  `--no-throughput-test`; refresh an existing report with `--throughput-only`)
+
 ## Provider pinning on aggregators
 
 Not a capability, but a precondition for measuring one on an aggregator.
