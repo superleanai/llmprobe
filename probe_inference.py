@@ -734,9 +734,13 @@ def _probe_temperature() -> int:
     """Return a temperature accepted by the active endpoint.
 
     Kimi's Coding API currently permits only its default temperature (1),
-    whereas the probe normally uses 0 for repeatable elicitation.
+    and so does Mistral for its mistral-5 models ("temperature is controlled by
+    reasoning_effort for this model"), whereas the probe normally uses 0 for
+    repeatable elicitation.
     """
-    return 1 if "api.kimi.com/coding/" in ENDPOINT else 0
+    if "api.kimi.com/coding/" in ENDPOINT:
+        return 1
+    return 1 if "api.mistral.ai/" in ENDPOINT and MODEL.startswith("mistral-5") else 0
 
 
 def chat(client: openai.OpenAI, messages: list[dict], tools: list[dict] | None = None,
