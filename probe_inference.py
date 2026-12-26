@@ -420,7 +420,71 @@ class PinnedClient:
         return getattr(self._client, name)
 
 
-def make_client(api_key: str) -> "openai.OpenAI | PinnedClient":
+def _split_content_parts(message) -> None:
+    """Rewrite list-shaped `content` in place as a string plus `thinking`.
+
+    Some endpoints (Mistral, for its reasoning models) answer with a list of
+    typed parts instead of a string: {"type": "thinking", "thinking": [text
+    parts]} and {"type": "text", "text": ...}. Every round here reads `content`
+    as text, and REASN looks for a `thinking` field.
+    """
+    content = getattr(message, "content", None)
+    if not isinstance(content, list):
+        return
+    text = thinking = ""
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "thinking":
+            inner = part.get("thinking") or ""
+            thinking += inner if isinstance(inner, str) else "".join(
+                p.get("text") or "" for p in inner if isinstance(p, dict))
+        else:
+            text += part.get("text") or ""
+    message.content = text or None
+    if thinking:
+        message.thinking = thinking
+
+
+class _TextContentCompletions:
+    """Wraps `.chat.completions` so that `content` is always a string or None."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def create(self, **kwargs):
+        resp = self._inner.create(**kwargs)
+        if kwargs.get("stream"):
+            return self._chunks(resp)
+        for choice in resp.choices or []:
+            _split_content_parts(choice.message)
+        return resp
+
+    @staticmethod
+    def _chunks(stream):
+        for chunk in stream:
+            for choice in chunk.choices or []:
+                _split_content_parts(choice.delta)
+            yield chunk
+
+
+class _TextContentChat:
+    def __init__(self, inner):
+        self.completions = _TextContentCompletions(inner.completions)
+
+
+class TextContentClient:
+    """A client whose replies carry text content, whatever shape was sent."""
+
+    def __init__(self, client):
+        self._client = client
+        self.chat = _TextContentChat(client.chat)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
+def make_client(api_key: str) -> "TextContentClient | PinnedClient":
     if not api_key.strip():
         # Some free endpoints (e.g. opencode.ai/zen) require no auth at all
         # and 401 on any non-empty bearer token. httpx also rejects a
@@ -431,7 +495,8 @@ def make_client(api_key: str) -> "openai.OpenAI | PinnedClient":
     else:
         client = openai.OpenAI(api_key=api_key, base_url=ENDPOINT,
                                default_headers=_EXTRA_HEADERS or None)
-    return PinnedClient(client, _PROVIDER) if _PROVIDER else client
+    text_client = TextContentClient(client)
+    return PinnedClient(text_client, _PROVIDER) if _PROVIDER else text_client
 
 
 # -- local-script "inference server" adapter -----------------------------------
