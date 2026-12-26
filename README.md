@@ -58,11 +58,11 @@ by `inference-db key` or `inference-db resolve`.
 ```bash
 python3 probe_inference.py \
   --endpoint https://api.deepseek.com \
-  --model deepseek-v4-flash \
-  --key-name deepseek_api_key
+  --model deepseek-v4-flash
 ```
 
-`--endpoint` is the API's base URL, not the full `chat/completions` path
+`--endpoint` is required (or `--script`, below); there is no default server.
+It is the API's base URL, not the full `chat/completions` path
 (the `openai` client appends that itself).
 
 ### Aggregators: pin the provider
@@ -78,7 +78,6 @@ python3 probe_inference.py --model deepseek/deepseek-v4.1-flash --list-providers
 python3 probe_inference.py \
   --endpoint https://openrouter.ai/api/v1 \
   --model deepseek/deepseek-v4.1-flash \
-  --key-name INFERENCE_API_KEY \
   --provider fireworks
 ```
 
@@ -116,9 +115,9 @@ over HTTP directly — which the endpoint-level `CORS` and `TDEF` rounds
 require — with its GitHub OAuth token as the bearer:
 
 ```bash
-COPILOT_OAUTH_TOKEN=gho_... python3 probe_inference.py \
+INFERENCE_API_KEY=gho_... python3 probe_inference.py \
   --endpoint https://api.individual.githubcopilot.com --model grok-4.7 \
-  --key-name COPILOT_OAUTH_TOKEN --header 'Copilot-Integration-Id: vscode-chat' \
+  --header 'Copilot-Integration-Id: vscode-chat' \
   --tdef-only --tdef-anthropic-base https://api.individual.githubcopilot.com \
   --tdef-anthropic-model claude-haiku-4.5
 ```
@@ -145,7 +144,7 @@ Run `python3 probe_inference.py --help` for every flag.
 ### Re-render a report without re-probing
 
 ```bash
-python3 probe_inference.py --model deepseek-v4-flash --render-md
+python3 probe_inference.py --server api.deepseek.com --model deepseek-v4-flash --render-md
 ```
 
 ### Compare tool-calling support across all probed models

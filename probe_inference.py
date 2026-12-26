@@ -50,7 +50,7 @@ import openai
 
 # -- configuration ------------------------------------------------------------
 
-ENDPOINT = "https://openrouter.ai/api/v1"
+ENDPOINT = ""  # set by main() from --endpoint or --script; there is no default server
 MODEL    = "qwen2.5-coder:7b"
 
 API_TYPE_LABELS = {
@@ -85,7 +85,8 @@ _SCRIPT_UPSTREAM: str | None = None
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Probe a model's preferred tool names/parameters.")
-    p.add_argument("--endpoint", default=None, help="OpenAI-compatible base URL")
+    p.add_argument("--endpoint", default=None,
+                   help="OpenAI-compatible base URL. Required to probe, unless --script is given.")
     p.add_argument("--model",    default=None, help="Model ID")
     p.add_argument("--key-name", default="INFERENCE_API_KEY", dest="key_name",
                    help="Env-var name / keyring slot holding the API key (default: INFERENCE_API_KEY).")
@@ -5877,6 +5878,9 @@ def main():
         ENDPOINT = f"script:{args.script}"
     elif args.endpoint:
         ENDPOINT = args.endpoint
+    elif not (args.render_md_only and (args.server or args.output)):
+        sys.exit("Name the server to probe with --endpoint URL (or --script PATH). "
+                 "--render-md also accepts --server NAME or --output FILE.")
     if args.model:
         MODEL = args.model
     _KEY_NAME = args.key_name
@@ -5897,7 +5901,8 @@ def main():
                   f"filing this run under reports/unknown-server/. Pass --server "
                   f"to name it explicitly.")
     report_dir = _report_dir(ENDPOINT, safe_model, server, _PROVIDER)
-    report_dir.mkdir(parents=True, exist_ok=True)
+    if not (args.render_md_only and args.output):
+        report_dir.mkdir(parents=True, exist_ok=True)
     out_path   = args.output or str(report_dir / f"capabilities_{safe_model}.json")
 
     # Reports used to live in reports/<model>/; keep reading an existing one so
