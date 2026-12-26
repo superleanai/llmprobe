@@ -2464,10 +2464,22 @@ def agentknit_default_tools_test_round(client: openai.OpenAI) -> dict:
     results: dict[str, dict] = {}
     try:
         for tool_name, task in tasks.items():
-            messages = [
-                {"role": "system", "content": "You are a helpful assistant with tool access."},
-                {"role": "user",   "content": task},
-            ]
+            messages = [{"role": "system", "content": "You are a helpful assistant with tool access."}]
+            if tool_name == "str_replace":
+                # agentknit refuses to edit a file the session has not read, so
+                # the conversation starts after that read: the next call must
+                # be the edit itself.
+                read_args = {"path": update_path}
+                read_result, _ = dispatch("read_file", read_args, _DEFAULT_TOOL_DISPATCH)
+                messages += [
+                    {"role": "user", "content": f"Please read the file {update_path}."},
+                    {"role": "assistant", "content": None, "tool_calls": [{
+                        "id": "akdef_read", "type": "function",
+                        "function": {"name": "read_file", "arguments": json.dumps(read_args)}}]},
+                    {"role": "tool", "tool_call_id": "akdef_read", "content": read_result},
+                    {"role": "assistant", "content": "The file contains `x = 1`."},
+                ]
+            messages.append({"role": "user", "content": task})
             resp = chat(client, messages, tools=_DEFAULT_TOOL_SCHEMA)
             _save_probe(f"akdef_{tool_name}", messages, resp, tools=_DEFAULT_TOOL_SCHEMA)
             call = extract_call_from_response(resp)
