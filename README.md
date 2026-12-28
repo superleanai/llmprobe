@@ -154,6 +154,36 @@ python3 probe_inference.py --server api.deepseek.com --model deepseek-v4-flash -
 python3 probe_inference.py --quick-summary
 ```
 
+## Thinking cost of past sessions
+
+`TPUT` measures an endpoint from a few hundred fresh tokens. `thinking_cost.py`
+measures the models as they were actually used: it reads the sessions a
+coding agent already ran and reports, per model, the wall clock and the
+reasoning tokens of every call, as a whole distribution rather than an
+average.
+
+```bash
+python3 thinking_cost.py                              # every model of the last 48 h
+python3 thinking_cost.py --models zai-glm-5-4 --hours 24
+python3 thinking_cost.py --json                       # the per-call table, one JSON array
+```
+
+It reads the agent's transcript store (`--store`; default
+`~/.local/share/agent_probe`). A call's wall is the time from the last
+message before it to its own reply, taken from the store's millisecond
+journal: the whole request, from queueing to the last token. The store has
+no timestamp for the first token or for the switch from reasoning to
+content, so a call is known to have thought by its reasoning tokens, not by
+a measured thinking time.
+
+The report gives, per model, the calls that think and the calls that do not
+(wall and tokens at p10, p25, p50, p75, p90, p99, max and mean), the share
+of wall and of reasoning tokens held by the largest calls, and histograms of
+wall and of reasoning size. Three things are reported apart, because the
+store records them imperfectly: calls whose wall includes the two
+compaction requests, requests that got no response, and the sessions whose
+journal and transcript do not pair exactly (a warning on stderr).
+
 
 ## Reports
 
